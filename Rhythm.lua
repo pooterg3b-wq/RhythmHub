@@ -1,9 +1,9 @@
 -- Rhythm System V3 | experimental configurable autoplay prototype
 -- No remote loaders. Live game and Chimera input compatibility are unverified.
--- V19: red/black settings UI, custom five-way judgment and density controls. Retains V18 detection and timing.
+-- V20: event-driven hover help, synchronized fixed presets and independent custom ratios. Retains V19 detector and timing.
 -- Auto calibration on startup; F7 manual fallback; F8 toggles armed state.
 -- F10 unloads. Preset percentages are intended timing choices, not scores.
-print("[Rhythm V19] Initializing...")
+print("[Rhythm V20] Initializing...")
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
@@ -17,11 +17,11 @@ local colors = {Color3.fromRGB(112,185,109), Color3.fromRGB(231,92,88), Color3.f
 local rng = Random.new()
 local presets = {
     Perfect = {100,0,0,0,0},
-    Legit = {90,0,7,2,1},
-    Casual = {30,0,38,20,12},
+    Legit = {90,6,2,1,1},
+    Casual = {30,25,25,12,8},
 }
 local assist={smart=false,easy=3.5,peak=10,chaos=100,useRatios=false,
-    ratios={55,26,11,5,3}, hotkey=Enum.KeyCode.F6, binding=false,
+    ratios={55,26,11,5,3}, lastPreset="Perfect", hotkey=Enum.KeyCode.F6, binding=false,
     times={},first=1,last=0,nps=0,capacity=256}
 function assist.record(now)
     while assist.first<=assist.last and now-assist.times[(assist.first-1)%assist.capacity+1]>1 do
@@ -51,6 +51,18 @@ function assist.adjust(index,value)
     assist.ratios[index]=value
 end
 local mode, offset, enabled, detector = "Perfect", 0, false, "Auto"
+function assist.select(nextMode)
+    mode=nextMode
+    assist.useRatios=nextMode=="Custom"
+    if not assist.useRatios then assist.lastPreset=nextMode end
+end
+function assist.editRatio(index,value)
+    if mode~="Custom" then
+        assist.ratios=table.clone(presets[mode])
+        assist.select("Custom")
+    end
+    assist.adjust(index,value)
+end
 local shapeMatch = false
 local template, targets, tracked, active, candidates = nil, {}, {}, {}, {}
 local connections, watchers = {}, {}
@@ -241,6 +253,7 @@ if type(env.RhythmV3V16Unload) == "function" then pcall(env.RhythmV3V16Unload) e
 if type(env.RhythmV3V17Unload) == "function" then pcall(env.RhythmV3V17Unload) end
 if type(env.RhythmV3V18Unload) == "function" then pcall(env.RhythmV3V18Unload) end
 if type(env.RhythmV3V19Unload) == "function" then pcall(env.RhythmV3V19Unload) end
+if type(env.RhythmV3V20Unload) == "function" then pcall(env.RhythmV3V20Unload) end
 local VIM
 pcall(function() VIM = game:GetService("VirtualInputManager") end)
 local kp, kr = nil, nil
@@ -296,7 +309,7 @@ end
 local function guiGeometry(o)
     if not o.Parent or not visibleGui(o) then return end
     local sg = screenGui(o)
-    if not sg or sg.Name == "RhythmV3V19Panel" then return end
+    if not sg or sg.Name == "RhythmV3V20Panel" then return end
     local p, sz = o.AbsolutePosition, o.AbsoluteSize
     if sg.IgnoreGuiInset then p = p - (frameInset or GuiService:GetGuiInset()) end
     if sz.X < 2 or sz.Y < 2 then return end
@@ -460,7 +473,7 @@ end
 local keyIndex={X=1,C=2,V=3,B=4,N=5}
 local colorIndex={GREEN=1,RED=2,YELLOW=3,BLUE=4,ORANGE=5}
 local function cacheLabel(o)
-    if (o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox")) and not o:FindFirstAncestor("RhythmV3V19Panel") then labelCache[o]=true end
+    if (o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox")) and not o:FindFirstAncestor("RhythmV3V20Panel") then labelCache[o]=true end
 end
 local function labelPoint(o)
     if not o.Parent then return end
@@ -673,7 +686,7 @@ local function addPool(o,kind,urgent)
     if poolIndex[o] or not o.Parent then return end
     if kind=="GUI" then
         if detector=="3D" or not o:IsA("GuiObject") or o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox") then return end
-        if o:FindFirstAncestor("RhythmV3V19Panel") then return end
+        if o:FindFirstAncestor("RhythmV3V20Panel") then return end
     elseif detector=="GUI" or not o:IsA("BasePart") then return
     elseif detector=="Auto" and (filter.isCharacter(o) or not filter.colorLane(o,"3D")) then
         filter.worldSkipped=filter.worldSkipped+1; filter.characterCache[o]=nil; filter.colorCache[o]=nil; return
@@ -1132,29 +1145,109 @@ local function make(class,parent,props)
     o.Parent=parent; return o
 end
 local palette={bg=Color3.fromRGB(11,11,13),card=Color3.fromRGB(16,16,19),text=Color3.fromRGB(231,229,232),muted=Color3.fromRGB(147,144,152),accent=Color3.fromRGB(109,18,30),red=Color3.fromRGB(198,29,49),border=Color3.fromRGB(43,40,45)}
-local screen=make("ScreenGui",playerGui,{Name="RhythmV3V19Panel",ResetOnSpawn=false,IgnoreGuiInset=false,DisplayOrder=1000,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
+local screen=make("ScreenGui",playerGui,{Name="RhythmV3V20Panel",ResetOnSpawn=false,IgnoreGuiInset=false,DisplayOrder=1000,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
 local panel=make("Frame",screen,{Size=UDim2.fromOffset(506,480),Position=UDim2.fromOffset(18,80),BackgroundColor3=palette.bg,BorderSizePixel=0,Active=true})
 local ui={tabs={},pages={},modes={},sliders={},lanes={}}
 function ui.stroke(o,color)
     return make("UIStroke",o,{Color=color or palette.border,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
 end
 ui.stroke(panel)
+-- One shared tooltip, positioned only on mouse enter. No render-step work.
+ui.help={
+    ["–"]="Hide the panel without changing the current Note Assist state.",
+    ["×"]="Unload RhythmHub, release active keys and disconnect its listeners.",
+    RHYTHMHUB="Show or hide the panel. This badge reports runtime state and FPS.",
+    ["◇ Rhythm"]="Open Note Assist, mode selection, density settings and judgment ratios.",
+    ["◇ Highway"]="Open timing offset, detector and lane calibration controls.",
+    ["◇ Diagnostics"]="View tracking workload, FPS, frame gaps, input and Starstrike status.",
+    ["◇ Preference"]="Reset settings or calibration, hide the panel, or unload.",
+    ["Enable Note Assist"]="Turn automatic note input on or off. It waits for lanes when needed.",
+    ["Assist Hotkey"]="The keyboard shortcut that toggles Note Assist.",
+    ["[F6]"]="Click and press F1, F2, F3, F6, F11 or F12 to bind a shortcut. Esc cancels.",
+    ["Assist Mode"]="Choose a fixed judgment preset or your saved Custom ratios.",
+    Legit="Targets 90% Perfect, 6% Great, 2% Good, 1% OK and 1% Miss before density adjustment.",
+    Perfect="Targets 100% Perfect with no intentional timing variation. Actual ratings may differ.",
+    Casual="Targets 30% Perfect, 25% Great, 25% Good, 12% OK and 8% Miss before density adjustment.",
+    Custom="Restore your saved custom judgment ratios. Editing a preset slider also switches to Custom.",
+    ["Smart Judgment (Density)"]="Adjusts non-Perfect timing targets based on recent recognized notes per second.",
+    ["Easy Ceiling (NPS)"]="Density at or below which Smart Judgment leaves the selected ratios unchanged.",
+    ["Dense Peak (NPS)"]="Density at which Smart Judgment reaches its maximum configured adjustment.",
+    ["Dense Chaos Scale"]="Strength of the density adjustment. At 0%, it has no effect.",
+    ["Use Judgment Sliders"]="Switch to saved Custom ratios, or return to the last named preset.",
+    ["Timing Offset (ms)"]="Shift scheduled input timing. Positive values hit earlier; negative values hit later.",
+    ["Detect: Auto"]="Cycle Auto, GUI-only and 3D-only recognition. Changing this restarts detection.",
+    ["Auto lanes / recalibrate"]="Request automatic detection of the five lane positions.",
+    ["Estimate lanes / F7 backup"]="Estimate lane positions from the viewport. F7 is the manual backup.",
+    ["Manual note capture [F4]"]="Capture a moving note manually if automatic recognition cannot find it.",
+    ["Test X input"]="Pause assist and send a test X press to check the input backend.",
+    ["Reset judgment settings"]="Restore default custom ratios and density controls; select Perfect.",
+    ["Reset calibration [F9]"]="Clear lane calibration and tracking; restart automatic calibration.",
+    ["Hide panel [F5]"]="Hide the settings panel without unloading the script.",
+    ["Unload [F10]"]="Stop assist and remove the GUI and its event connections.",
+    ["Note Assist"]="Settings for enabling assist and selecting a timing judgment mode.",
+    ["Judgment Ratios"]="The five timing targets sum to 100%. Drag a bar to edit Custom ratios.",
+    ["Timing & Sustains"]="Input timing, note detection, lane calibration and hold support.",
+    ["Live diagnostics"]="Performance and recognition counters; these are not confirmed game scores.",
+    Preferences="Settings reset, panel visibility and unload controls.",
+    ["Targets only; actual game ratings may vary."]="Percentages describe chosen timing targets, not guaranteed score results.",
+    ["Automatic holds, rapid taps and Starstrike"]="These recognition features are already included and remain enabled.",
+    ["F8 is a secondary assist toggle."]="F8 remains an additional on/off shortcut.",
+}
+ui.judgmentHelp={
+    Perfect="Share of notes targeted at the exact timing point.",
+    Great="Share targeted with a small timing offset (15–30 ms).",
+    Good="Share targeted with a moderate timing offset (32–60 ms).",
+    OK="Share targeted with a larger timing offset (68–105 ms).",
+    Miss="Share intentionally skipped by the selected timing profile.",
+}
+ui.tooltip=make("TextLabel",screen,{Name="RhythmHelp",Visible=false,Active=false,Selectable=false,BackgroundColor3=palette.bg,BorderSizePixel=0,TextColor3=palette.text,TextSize=12,Font=Enum.Font.Code,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center,Size=UDim2.fromOffset(304,54),ZIndex=100})
+ui.stroke(ui.tooltip,palette.red)
+make("UIPadding",ui.tooltip,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8),PaddingTop=UDim.new(0,4),PaddingBottom=UDim.new(0,4)})
+function ui.hideHint()
+    ui.hovered=nil; ui.tooltip.Visible=false
+end
+function ui.hint(o,description)
+    if not description then return end
+    table.insert(connections,o.MouseEnter:Connect(function()
+        if not alive then return end
+        local origin=screen.AbsolutePosition
+        local bounds=screen.AbsoluteSize
+        local pos=o.AbsolutePosition-origin
+        local width=math.max(1,math.min(304,bounds.X-8))
+        local height=54
+        local x=math.clamp(pos.X,4,math.max(4,bounds.X-width-4))
+        local y=pos.Y+o.AbsoluteSize.Y+4
+        if y+height>bounds.Y then y=math.max(4,pos.Y-height-4) end
+        ui.hovered=o
+        ui.tooltip.Text=description
+        ui.tooltip.Size=UDim2.fromOffset(width,height)
+        ui.tooltip.Position=UDim2.fromOffset(x,y)
+        ui.tooltip.Visible=true
+    end))
+    table.insert(connections,o.MouseLeave:Connect(function()
+        if ui.hovered==o then ui.hideHint() end
+    end))
+end
+table.insert(connections,panel:GetPropertyChangedSignal("Visible"):Connect(ui.hideHint))
 function ui.label(parent,text,x,y,w,h,size,color)
-    return make("TextLabel",parent,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundTransparency=1,Font=Enum.Font.Code,TextSize=size or 13,TextColor3=color or palette.text,TextXAlignment=Enum.TextXAlignment.Left})
+    local l=make("TextLabel",parent,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundTransparency=1,Font=Enum.Font.Code,TextSize=size or 13,TextColor3=color or palette.text,TextXAlignment=Enum.TextXAlignment.Left})
+    if ui.help[text] then ui.hint(l,ui.help[text]) end
+    return l
 end
 function ui.button(parent,text,x,y,w,h,callback)
     local b=make("TextButton",parent,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=palette.card,BorderSizePixel=0,Font=Enum.Font.Code,TextSize=13,TextColor3=palette.text,AutoButtonColor=true})
     ui.stroke(b)
-    table.insert(connections,b.Activated:Connect(callback)); return b
+    table.insert(connections,b.Activated:Connect(callback)); ui.hint(b,ui.help[text]); return b
 end
-local title=ui.label(panel,"RHYTHMHUB  /  V19",12,0,405,34,15); title.Active=true
+local title=ui.label(panel,"RHYTHMHUB  /  V20",12,0,405,34,15); title.Active=true
+ui.hint(title,"Drag this title bar to move the RhythmHub panel.")
 ui.button(panel,"–",442,5,25,24,function() panel.Visible=false end)
 ui.button(panel,"×",473,5,25,24,function() unload() end)
 local show=ui.button(screen,"RHYTHMHUB",18,12,280,25,function() panel.Visible=not panel.Visible; if refreshUI then refreshUI() end end)
 local function refreshDiagnostics()
     if not alive then return end
     local state=runtimeError and "ERROR" or (enabled and (movingCount>0 and "TRACKING" or "SCANNING") or (armed and "ARMED" or "OFF"))
-    show.Text="V19 | "..state.." | "..fps.." FPS"
+    show.Text="V20 | "..state.." | "..fps.." FPS"
     show.TextColor3=runtimeError and palette.red or palette.text
     if not panel.Visible then return end
     ui.status.Text=state.." | "..fps.." FPS | "..#targets.."/5 lanes"
@@ -1162,11 +1255,13 @@ local function refreshDiagnostics()
 end
 make("Frame",panel,{Position=UDim2.fromOffset(143,35),Size=UDim2.fromOffset(1,437),BackgroundColor3=palette.border,BorderSizePixel=0})
 function ui.selectTab(name)
+    ui.hideHint()
     for n,p in pairs(ui.pages) do p.Visible=n==name; ui.tabs[n].BackgroundColor3=n==name and palette.accent or palette.bg end
 end
 function ui.page(name,index,height)
     local p=make("ScrollingFrame",panel,{Position=UDim2.fromOffset(153,42),Size=UDim2.fromOffset(344,402),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,ScrollBarImageColor3=palette.red,CanvasSize=UDim2.fromOffset(0,height),ScrollingDirection=Enum.ScrollingDirection.Y,Visible=false})
     ui.pages[name]=p
+    table.insert(connections,p:GetPropertyChangedSignal("CanvasPosition"):Connect(ui.hideHint))
     ui.tabs[name]=ui.button(panel,"◇ "..name,8,43+(index-1)*36,127,30,function() ui.selectTab(name) end)
     ui.tabs[name].TextXAlignment=Enum.TextXAlignment.Left
     return p
@@ -1183,11 +1278,13 @@ function ui.check(p,name,y,callback)
     ui.stroke(mark,palette.red)
     local inner=make("Frame",mark,{Position=UDim2.fromOffset(3,3),Size=UDim2.fromOffset(8,8),BackgroundColor3=palette.red,BorderSizePixel=0})
     b.Text="  "..name
+    ui.hint(b,ui.help[name])
     return inner
 end
 function ui.slider(p,name,y,lo,hi,step,read,write,format)
     local b=make("TextButton",p,{Text="",Position=UDim2.fromOffset(2,y),Size=UDim2.fromOffset(326,22),BackgroundColor3=palette.bg,BorderSizePixel=0,AutoButtonColor=false,Active=true})
     ui.stroke(b)
+    ui.hint(b,ui.judgmentHelp[name] or ui.help[name])
     local fill=make("Frame",b,{Size=UDim2.fromScale(0,1),BackgroundColor3=palette.accent,BorderSizePixel=0})
     local l=ui.label(b,name,6,0,239,22,12); l.ZIndex=3
     local v=ui.label(b,"",242,0,77,22,12); v.TextXAlignment=Enum.TextXAlignment.Right; v.ZIndex=3
@@ -1220,17 +1317,17 @@ do
     ui.label(p,"Assist Mode",6,87,318,19,12)
     for i,n in ipairs({"Legit","Perfect","Casual","Custom"}) do
         local m=n
-        ui.modes[n]=ui.button(p,n,2+(i-1)*82,110,80,24,function() mode=m; status("Mode: "..m.." (new notes)") end)
+        ui.modes[n]=ui.button(p,n,2+(i-1)*82,110,80,24,function() assist.select(m); status("Mode: "..m.." (new notes)") end)
     end
     ui.smartMark=ui.check(p,"Smart Judgment (Density)",145,function() assist.smart=not assist.smart; refreshUI() end)
     ui.slider(p,"Easy Ceiling (NPS)",177,0.5,15,0.5,function() return assist.easy end,function(v) assist.easy=math.min(v,assist.peak-0.5) end,"%.1f")
     ui.slider(p,"Dense Peak (NPS)",205,1,25,0.5,function() return assist.peak end,function(v) assist.peak=math.max(v,assist.easy+0.5) end,"%.1f")
     ui.slider(p,"Dense Chaos Scale",233,0,100,1,function() return assist.chaos end,function(v) assist.chaos=v end,"%d%%")
     ui.section(p,"Judgment Ratios",260)
-    ui.ratioMark=ui.check(p,"Use Judgment Sliders",289,function() assist.useRatios=not assist.useRatios; refreshUI() end)
+    ui.ratioMark=ui.check(p,"Use Judgment Sliders",289,function() assist.select(mode=="Custom" and assist.lastPreset or "Custom"); refreshUI() end)
     for i,n in ipairs({"Perfect","Great","Good","OK","Miss"}) do
         local j=i
-        ui.slider(p,n,321+(i-1)*28,0,100,1,function() return assist.ratios[j] end,function(v) assist.adjust(j,v) end,"%d%%")
+        ui.slider(p,n,321+(i-1)*28,0,100,1,function() return assist.rates(mode)[j] end,function(v) assist.editRatio(j,v) end,"%d%%")
     end
     ui.label(p,"Targets only; actual game ratings may vary.",4,464,325,20,11,palette.muted)
 end
@@ -1249,6 +1346,7 @@ do
     ui.button(p,"Manual note capture [F4]",2,172,326,28,capture)
     for i=1,5 do
         local l=ui.label(p,names[i],5+(i-1)*65,213,63,25,12,colors[i]); ui.lanes[i]=l
+        ui.hint(l,"Lane "..names[i]..": OK means calibrated; HOLD means a sustained input is active.")
     end
     ui.label(p,"Automatic holds, rapid taps and Starstrike",4,249,325,21,11,palette.muted)
 end
@@ -1256,6 +1354,7 @@ do
     local p=ui.page("Diagnostics",3,400)
     ui.section(p,"Live diagnostics",0)
     ui.diagnostic=ui.label(p,"",4,29,326,300,12); ui.diagnostic.TextYAlignment=Enum.TextYAlignment.Top; ui.diagnostic.TextWrapped=true
+    ui.hint(ui.diagnostic,"Track/Peak measure script workload; Worst gap measures interruptions. Hits count attempted inputs.")
     ui.button(p,"Test X input",2,340,326,29,function()
         stop(); inputError=nil; inputBackend=nil; testState="Testing X..."
         if send(1,true) then
@@ -1269,7 +1368,7 @@ do
     local p=ui.page("Preference",4,310)
     ui.section(p,"Preferences",0)
     ui.button(p,"Reset judgment settings",2,32,326,28,function()
-        assist.ratios={55,26,11,5,3}; assist.smart=false; assist.useRatios=false; assist.easy=3.5; assist.peak=10; assist.chaos=100; mode="Perfect"; refreshUI()
+        assist.ratios={55,26,11,5,3}; assist.smart=false; assist.easy=3.5; assist.peak=10; assist.chaos=100; assist.select("Perfect"); refreshUI()
     end)
     ui.button(p,"Reset calibration [F9]",2,70,326,28,reset)
     ui.button(p,"Hide panel [F5]",2,108,326,28,function() panel.Visible=false end)
@@ -1277,6 +1376,7 @@ do
     ui.label(p,"F8 is a secondary assist toggle.",4,190,326,20,12,palette.muted)
 end
 ui.status=ui.label(panel,"",10,451,484,22,12,palette.muted)
+ui.hint(ui.status,"Live assist state, approximate FPS and number of calibrated lanes.")
 ui.selectTab("Rhythm")
 refreshUI=function()
     if not alive then return end
@@ -1310,9 +1410,9 @@ unload=function()
     stop(); alive=false; disconnectWatchers()
     for _,c in ipairs(connections) do c:Disconnect() end
     screen:Destroy()
-    if env.RhythmV3V19Unload==unload then env.RhythmV3V19Unload=nil end
+    if env.RhythmV3V20Unload==unload then env.RhythmV3V20Unload=nil end
 end
-env.RhythmV3V19Unload=unload
+env.RhythmV3V20Unload=unload
 connect(UIS.InputBegan,function(input,processed)
     if UIS:GetFocusedTextBox() then return end
     local k=input.KeyCode
@@ -1389,7 +1489,7 @@ connect(RunService.RenderStepped,function(dt)
             runtimeError=tostring(err)
             lastStatus="Detector retry: "..runtimeError
             if now-lastDetectorWarning>=2 then
-                lastDetectorWarning=now; warn("[Rhythm V19] "..runtimeError)
+                lastDetectorWarning=now; warn("[Rhythm V20] "..runtimeError)
             end
             -- Do not clear the layout/queues for a one-off geometry error.
             -- Repeated faults are surfaced and stopped rather than spinning forever.
@@ -1410,4 +1510,4 @@ connect(RunService.RenderStepped,function(dt)
     frameCamera=nil; frameInset=nil; filter.cameraCF=nil
 end)
 refreshUI()
-print("[Rhythm V19] Loaded. Live GUI and diagnostics ready. F5 panel | F4 manual | F6 assist | F7 lanes | F8 toggle | F9 reset | F10 unload")
+print("[Rhythm V20] Loaded. Live GUI and diagnostics ready. F5 panel | F4 manual | F6 assist | F7 lanes | F8 toggle | F9 reset | F10 unload")

@@ -1,9 +1,9 @@
 -- Rhythm System V3 | experimental configurable autoplay prototype
 -- No remote loaders. Live game and Chimera input compatibility are unverified.
--- V20: event-driven hover help, synchronized fixed presets and independent custom ratios. Retains V19 detector and timing.
--- Auto calibration on startup; F7 manual fallback; F8 toggles armed state.
--- F10 unloads. Preset percentages are intended timing choices, not scores.
-print("[Rhythm V20] Initializing...")
+-- V21: configurable keyboard shortcuts with session persistence; preserves V20 note engine and hover help.
+-- Auto calibration on startup; see Keybinds for shortcuts. Default menu: RightShift.
+-- Preset percentages are intended timing choices, not scores.
+print("[Rhythm V21] Initializing...")
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
@@ -21,7 +21,7 @@ local presets = {
     Casual = {30,25,25,12,8},
 }
 local assist={smart=false,easy=3.5,peak=10,chaos=100,useRatios=false,
-    ratios={55,26,11,5,3}, lastPreset="Perfect", hotkey=Enum.KeyCode.F6, binding=false,
+    ratios={55,26,11,5,3}, lastPreset="Perfect",
     times={},first=1,last=0,nps=0,capacity=256}
 function assist.record(now)
     while assist.first<=assist.last and now-assist.times[(assist.first-1)%assist.capacity+1]>1 do
@@ -235,6 +235,60 @@ local runtimeError = nil
 -- Remove a previous copy cleanly, if its executor exposes a shared environment.
 local env = _G
 pcall(function() if type(getgenv) == "function" then env = getgenv() end end)
+local binds={order={"Menu","Assist","Capture","Lane","Secondary","Reset","Unload"},
+    defaults={Menu=Enum.KeyCode.RightShift,Assist=Enum.KeyCode.F6,Capture=Enum.KeyCode.F4,Lane=Enum.KeyCode.F7,Secondary=Enum.KeyCode.F8,Reset=Enum.KeyCode.F9,Unload=Enum.KeyCode.F10},
+    labels={Menu="Open / close menu",Assist="Toggle Note Assist",Capture="Manual note capture",Lane="Manual lane capture",Secondary="Secondary assist toggle",Reset="Reset calibration",Unload="Unload RhythmHub"},
+    values={}, buttons={}, dynamic={}, message="Click a binding, then press a keyboard key."}
+function binds.allowed(k)
+    if not k or k==Enum.KeyCode.Unknown or k==Enum.KeyCode.Escape then return false end
+    for _,laneKey in ipairs(keys) do if k==laneKey then return false end end
+    return true
+end
+function binds.save()
+    local saved={}
+    for _,id in ipairs(binds.order) do saved[id]=binds.values[id].Name end
+    env.RhythmHubKeybinds=saved
+end
+function binds.restore()
+    local saved=env.RhythmHubKeybinds
+    local proposed,used={},{}
+    if type(saved)=="table" then
+        for _,id in ipairs(binds.order) do
+            local ok,k=pcall(function() return Enum.KeyCode[saved[id]] end)
+            if not ok or not binds.allowed(k) or used[k] then proposed=nil; break end
+            proposed[id]=k; used[k]=true
+        end
+    else proposed=nil end
+    binds.values=proposed or table.clone(binds.defaults)
+end
+function binds.name(id)
+    return binds.values[id].Name
+end
+function binds.begin(id)
+    binds.waiting=id
+    binds.message="Press a key for "..binds.labels[id]..". Esc cancels."
+    if refreshUI then refreshUI() end
+end
+function binds.assign(k)
+    local id=binds.waiting
+    if not id then return end
+    if k==Enum.KeyCode.Escape then
+        binds.waiting=nil; binds.message="Binding cancelled."
+    elseif not binds.allowed(k) then
+        binds.message="Choose another key. X/C/V/B/N are reserved for notes."
+    else
+        for other,value in pairs(binds.values) do
+            if other~=id and value==k then
+                binds.message=k.Name.." is already assigned to "..binds.labels[other].."."
+                return
+            end
+        end
+        binds.values[id]=k; binds.waiting=nil
+        binds.message=binds.labels[id].." assigned to "..k.Name.."."
+        binds.save()
+    end
+end
+binds.restore()
 if type(env.RhythmV3V2Unload) == "function" then pcall(env.RhythmV3V2Unload) end
 if type(env.RhythmV3V3Unload) == "function" then pcall(env.RhythmV3V3Unload) end
 if type(env.RhythmV3V4Unload) == "function" then pcall(env.RhythmV3V4Unload) end
@@ -254,6 +308,7 @@ if type(env.RhythmV3V17Unload) == "function" then pcall(env.RhythmV3V17Unload) e
 if type(env.RhythmV3V18Unload) == "function" then pcall(env.RhythmV3V18Unload) end
 if type(env.RhythmV3V19Unload) == "function" then pcall(env.RhythmV3V19Unload) end
 if type(env.RhythmV3V20Unload) == "function" then pcall(env.RhythmV3V20Unload) end
+if type(env.RhythmV3V21Unload) == "function" then pcall(env.RhythmV3V21Unload) end
 local VIM
 pcall(function() VIM = game:GetService("VirtualInputManager") end)
 local kp, kr = nil, nil
@@ -309,7 +364,7 @@ end
 local function guiGeometry(o)
     if not o.Parent or not visibleGui(o) then return end
     local sg = screenGui(o)
-    if not sg or sg.Name == "RhythmV3V20Panel" then return end
+    if not sg or sg.Name == "RhythmV3V21Panel" then return end
     local p, sz = o.AbsolutePosition, o.AbsoluteSize
     if sg.IgnoreGuiInset then p = p - (frameInset or GuiService:GetGuiInset()) end
     if sz.X < 2 or sz.Y < 2 then return end
@@ -407,7 +462,7 @@ local function capture()
     if not o then template=nil; autoScan=true; status("No manual note found. Enable automatic scan instead."); return end
     local center,size
     if kind=="GUI" then center,size=guiGeometry(o) else center,size=worldGeometry(o) end
-    if not center then status("Note disappeared. Try F6 again."); return end
+    if not center then status("Note disappeared. Try "..binds.name("Capture").." again."); return end
     local root=o.Parent
     -- Include sibling lanes when they are nested under a common container.
     if root and root.Parent and root.Parent~=game and root.Parent~=playerGui then root=root.Parent end
@@ -432,16 +487,16 @@ local function saveManualLayout()
 end
 local function captureLane()
     if autoLanes then autoLanes=false; table.clear(targets); laneSource="Manual" end
-    if #targets>=5 then status("All five lanes calibrated. F9 resets."); return end
+    if #targets>=5 then status("All five lanes calibrated. "..binds.name("Reset").." resets."); return end
     stop()
     table.insert(targets,mouse())
     if #targets==5 then
         laneGap=math.huge
         for i=2,5 do laneGap=math.min(laneGap,math.abs(targets[i].X-targets[i-1].X)) end
-        if laneGap<12 then status("Lane positions overlap. F9 to reset."); return end
+        if laneGap<12 then status("Lane positions overlap. "..binds.name("Reset").." to reset."); return end
         saveManualLayout()
         status("Five lanes set and saved for auto calibration. Enable: auto-discover notes.")
-    else status("Next hit circle: "..names[#targets+1].." (F7)") end
+    else status("Next hit circle: "..names[#targets+1].." ("..binds.name("Lane")..")") end
 end
 local function reset()
     stop(); disconnectWatchers(); template=nil; table.clear(targets)
@@ -473,7 +528,7 @@ end
 local keyIndex={X=1,C=2,V=3,B=4,N=5}
 local colorIndex={GREEN=1,RED=2,YELLOW=3,BLUE=4,ORANGE=5}
 local function cacheLabel(o)
-    if (o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox")) and not o:FindFirstAncestor("RhythmV3V20Panel") then labelCache[o]=true end
+    if (o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox")) and not o:FindFirstAncestor("RhythmV3V21Panel") then labelCache[o]=true end
 end
 local function labelPoint(o)
     if not o.Parent then return end
@@ -686,7 +741,7 @@ local function addPool(o,kind,urgent)
     if poolIndex[o] or not o.Parent then return end
     if kind=="GUI" then
         if detector=="3D" or not o:IsA("GuiObject") or o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox") then return end
-        if o:FindFirstAncestor("RhythmV3V20Panel") then return end
+        if o:FindFirstAncestor("RhythmV3V21Panel") then return end
     elseif detector=="GUI" or not o:IsA("BasePart") then return
     elseif detector=="Auto" and (filter.isCharacter(o) or not filter.colorLane(o,"3D")) then
         filter.worldSkipped=filter.worldSkipped+1; filter.characterCache[o]=nil; filter.colorCache[o]=nil; return
@@ -1123,7 +1178,7 @@ end
 local function step(dt)
     if enabled and autoScan then stepAuto(dt); return end
     if not enabled or not template then return end
-    if not template.root or not template.root.Parent then stop("Note container changed; recapture with F4."); return end
+    if not template.root or not template.root.Parent then stop("Note container changed; recapture with "..binds.name("Capture").."."); return end
     local now=os.clock(); local seen=seenScratch; table.clear(seen); visibleCount=0; movingCount=0
     for o in pairs(candidates) do
         if not enabled then return end
@@ -1145,7 +1200,7 @@ local function make(class,parent,props)
     o.Parent=parent; return o
 end
 local palette={bg=Color3.fromRGB(11,11,13),card=Color3.fromRGB(16,16,19),text=Color3.fromRGB(231,229,232),muted=Color3.fromRGB(147,144,152),accent=Color3.fromRGB(109,18,30),red=Color3.fromRGB(198,29,49),border=Color3.fromRGB(43,40,45)}
-local screen=make("ScreenGui",playerGui,{Name="RhythmV3V20Panel",ResetOnSpawn=false,IgnoreGuiInset=false,DisplayOrder=1000,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
+local screen=make("ScreenGui",playerGui,{Name="RhythmV3V21Panel",ResetOnSpawn=false,IgnoreGuiInset=false,DisplayOrder=1000,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
 local panel=make("Frame",screen,{Size=UDim2.fromOffset(506,480),Position=UDim2.fromOffset(18,80),BackgroundColor3=palette.bg,BorderSizePixel=0,Active=true})
 local ui={tabs={},pages={},modes={},sliders={},lanes={}}
 function ui.stroke(o,color)
@@ -1161,9 +1216,12 @@ ui.help={
     ["◇ Highway"]="Open timing offset, detector and lane calibration controls.",
     ["◇ Diagnostics"]="View tracking workload, FPS, frame gaps, input and Starstrike status.",
     ["◇ Preference"]="Reset settings or calibration, hide the panel, or unload.",
+    ["◇ Keybinds"]="Customize every keyboard shortcut, including the menu key.",
+    ["Keyboard Shortcuts"]="Click a binding and press a keyboard key. Esc cancels. Note keys are reserved.",
+    ["Reset keybinds"]="Restore all default shortcuts, including RightShift for the menu.",
     ["Enable Note Assist"]="Turn automatic note input on or off. It waits for lanes when needed.",
     ["Assist Hotkey"]="The keyboard shortcut that toggles Note Assist.",
-    ["[F6]"]="Click and press F1, F2, F3, F6, F11 or F12 to bind a shortcut. Esc cancels.",
+    ["[F6]"]="Click and press a keyboard key to bind Note Assist. Esc cancels.",
     ["Assist Mode"]="Choose a fixed judgment preset or your saved Custom ratios.",
     Legit="Targets 90% Perfect, 6% Great, 2% Good, 1% OK and 1% Miss before density adjustment.",
     Perfect="Targets 100% Perfect with no intentional timing variation. Actual ratings may differ.",
@@ -1177,7 +1235,7 @@ ui.help={
     ["Timing Offset (ms)"]="Shift scheduled input timing. Positive values hit earlier; negative values hit later.",
     ["Detect: Auto"]="Cycle Auto, GUI-only and 3D-only recognition. Changing this restarts detection.",
     ["Auto lanes / recalibrate"]="Request automatic detection of the five lane positions.",
-    ["Estimate lanes / F7 backup"]="Estimate lane positions from the viewport. F7 is the manual backup.",
+    ["Estimate lanes / F7 backup"]="Estimate lane positions from the viewport. The manual lane shortcut is configurable in Keybinds.",
     ["Manual note capture [F4]"]="Capture a moving note manually if automatic recognition cannot find it.",
     ["Test X input"]="Pause assist and send a test X press to check the input backend.",
     ["Reset judgment settings"]="Restore default custom ratios and density controls; select Perfect.",
@@ -1191,7 +1249,7 @@ ui.help={
     Preferences="Settings reset, panel visibility and unload controls.",
     ["Targets only; actual game ratings may vary."]="Percentages describe chosen timing targets, not guaranteed score results.",
     ["Automatic holds, rapid taps and Starstrike"]="These recognition features are already included and remain enabled.",
-    ["F8 is a secondary assist toggle."]="F8 remains an additional on/off shortcut.",
+    ["F8 is a secondary assist toggle."]="The secondary assist shortcut can be changed in Keybinds.",
 }
 ui.judgmentHelp={
     Perfect="Share of notes targeted at the exact timing point.",
@@ -1228,7 +1286,10 @@ function ui.hint(o,description)
         if ui.hovered==o then ui.hideHint() end
     end))
 end
-table.insert(connections,panel:GetPropertyChangedSignal("Visible"):Connect(ui.hideHint))
+table.insert(connections,panel:GetPropertyChangedSignal("Visible"):Connect(function()
+    ui.hideHint()
+    if not panel.Visible and binds.waiting then binds.waiting=nil; binds.message="Binding cancelled." end
+end))
 function ui.label(parent,text,x,y,w,h,size,color)
     local l=make("TextLabel",parent,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundTransparency=1,Font=Enum.Font.Code,TextSize=size or 13,TextColor3=color or palette.text,TextXAlignment=Enum.TextXAlignment.Left})
     if ui.help[text] then ui.hint(l,ui.help[text]) end
@@ -1239,7 +1300,7 @@ function ui.button(parent,text,x,y,w,h,callback)
     ui.stroke(b)
     table.insert(connections,b.Activated:Connect(callback)); ui.hint(b,ui.help[text]); return b
 end
-local title=ui.label(panel,"RHYTHMHUB  /  V20",12,0,405,34,15); title.Active=true
+local title=ui.label(panel,"RHYTHMHUB  /  V21",12,0,405,34,15); title.Active=true
 ui.hint(title,"Drag this title bar to move the RhythmHub panel.")
 ui.button(panel,"–",442,5,25,24,function() panel.Visible=false end)
 ui.button(panel,"×",473,5,25,24,function() unload() end)
@@ -1247,7 +1308,7 @@ local show=ui.button(screen,"RHYTHMHUB",18,12,280,25,function() panel.Visible=no
 local function refreshDiagnostics()
     if not alive then return end
     local state=runtimeError and "ERROR" or (enabled and (movingCount>0 and "TRACKING" or "SCANNING") or (armed and "ARMED" or "OFF"))
-    show.Text="V20 | "..state.." | "..fps.." FPS"
+    show.Text="V21 | "..state.." | "..fps.." FPS"
     show.TextColor3=runtimeError and palette.red or palette.text
     if not panel.Visible then return end
     ui.status.Text=state.." | "..fps.." FPS | "..#targets.."/5 lanes"
@@ -1313,7 +1374,7 @@ do
     ui.section(p,"Note Assist",0)
     ui.enabledMark=ui.check(p,"Enable Note Assist",29,toggle)
     ui.label(p,"Assist Hotkey",6,60,220,24,12)
-    ui.hotkey=ui.button(p,"[F6]",257,60,71,23,function() assist.binding=true; refreshUI() end)
+    ui.hotkey=ui.button(p,"[F6]",210,60,118,23,function() binds.begin("Assist") end)
     ui.label(p,"Assist Mode",6,87,318,19,12)
     for i,n in ipairs({"Legit","Perfect","Casual","Custom"}) do
         local m=n
@@ -1342,8 +1403,8 @@ do
     ui.button(p,"Auto lanes / recalibrate",2,100,326,28,function()
         if not autoLanes then reset() else nextCalibrate=0; layoutDirty=true; layoutMisses=0; status("Searching for lane labels.") end
     end)
-    ui.button(p,"Estimate lanes / F7 backup",2,136,326,28,function() viewportFallback(true) end)
-    ui.button(p,"Manual note capture [F4]",2,172,326,28,capture)
+    binds.dynamic.estimate=ui.button(p,"Estimate lanes / F7 backup",2,136,326,28,function() viewportFallback(true) end)
+    binds.dynamic.capture=ui.button(p,"Manual note capture [F4]",2,172,326,28,capture)
     for i=1,5 do
         local l=ui.label(p,names[i],5+(i-1)*65,213,63,25,12,colors[i]); ui.lanes[i]=l
         ui.hint(l,"Lane "..names[i]..": OK means calibrated; HOLD means a sustained input is active.")
@@ -1370,10 +1431,28 @@ do
     ui.button(p,"Reset judgment settings",2,32,326,28,function()
         assist.ratios={55,26,11,5,3}; assist.smart=false; assist.easy=3.5; assist.peak=10; assist.chaos=100; assist.select("Perfect"); refreshUI()
     end)
-    ui.button(p,"Reset calibration [F9]",2,70,326,28,reset)
-    ui.button(p,"Hide panel [F5]",2,108,326,28,function() panel.Visible=false end)
-    ui.button(p,"Unload [F10]",2,146,326,28,function() unload() end)
-    ui.label(p,"F8 is a secondary assist toggle.",4,190,326,20,12,palette.muted)
+    binds.dynamic.reset=ui.button(p,"Reset calibration [F9]",2,70,326,28,reset)
+    binds.dynamic.menu=ui.button(p,"Hide panel [F5]",2,108,326,28,function() panel.Visible=false end)
+    binds.dynamic.unload=ui.button(p,"Unload [F10]",2,146,326,28,function() unload() end)
+    binds.dynamic.secondary=ui.label(p,"F8 is a secondary assist toggle.",4,190,326,20,12,palette.muted)
+end
+do
+    local p=ui.page("Keybinds",5,388)
+    ui.section(p,"Keyboard Shortcuts",0)
+    for i,id in ipairs(binds.order) do
+        local action=id
+        local y=30+(i-1)*34
+        local l=ui.label(p,binds.labels[id],5,y,195,27,12)
+        ui.hint(l,"Click the binding to assign a new key for "..binds.labels[id]..".")
+        local b=ui.button(p,"",207,y,121,27,function() binds.begin(action) end)
+        ui.hint(b,"Press any available keyboard key, including Shift, Ctrl, letters or numbers. Esc cancels.")
+        binds.buttons[id]=b
+    end
+    ui.button(p,"Reset keybinds",2,272,326,28,function()
+        binds.values=table.clone(binds.defaults); binds.waiting=nil; binds.message="Default shortcuts restored."; binds.save(); refreshUI()
+    end)
+    binds.notice=ui.label(p,"",4,309,322,58,12,palette.muted)
+    binds.notice.TextWrapped=true; binds.notice.TextYAlignment=Enum.TextYAlignment.Top
 end
 ui.status=ui.label(panel,"",10,451,484,22,12,palette.muted)
 ui.hint(ui.status,"Live assist state, approximate FPS and number of calibrated lanes.")
@@ -1384,7 +1463,18 @@ refreshUI=function()
         ui.enabledMark.Visible=armed
         ui.smartMark.Visible=assist.smart
         ui.ratioMark.Visible=assist.useRatios or mode=="Custom"
-        ui.hotkey.Text=assist.binding and "[Press key]" or "["..assist.hotkey.Name.."]"
+        ui.hotkey.Text=binds.waiting=="Assist" and "[Press key]" or "["..binds.name("Assist").."]"
+        for id,b in pairs(binds.buttons) do
+            b.Text=binds.waiting==id and "[Press key]" or "["..binds.name(id).."]"
+            b.BackgroundColor3=binds.waiting==id and palette.accent or palette.card
+        end
+        binds.notice.Text=binds.message
+        binds.dynamic.estimate.Text="Estimate lanes / "..binds.name("Lane").." backup"
+        binds.dynamic.capture.Text="Manual note capture ["..binds.name("Capture").."]"
+        binds.dynamic.reset.Text="Reset calibration ["..binds.name("Reset").."]"
+        binds.dynamic.menu.Text="Hide panel ["..binds.name("Menu").."]"
+        binds.dynamic.unload.Text="Unload ["..binds.name("Unload").."]"
+        binds.dynamic.secondary.Text=binds.name("Secondary").." is a secondary assist toggle."
         for n,b in pairs(ui.modes) do b.BackgroundColor3=n==mode and palette.accent or palette.card end
         for _,f in ipairs(ui.sliders) do f() end
         ui.detector.Text="Detect: "..detector
@@ -1392,7 +1482,7 @@ refreshUI=function()
     end
     refreshDiagnostics()
 end
--- Drag by title bar. F5 also toggles panel visibility.
+-- Drag by title bar; configured menu shortcut toggles visibility.
 local dragStart,dragPos,dragging
 local function connect(signal,callback) table.insert(connections,signal:Connect(callback)) end
 connect(title.InputBegan,function(input)
@@ -1410,26 +1500,23 @@ unload=function()
     stop(); alive=false; disconnectWatchers()
     for _,c in ipairs(connections) do c:Disconnect() end
     screen:Destroy()
-    if env.RhythmV3V20Unload==unload then env.RhythmV3V20Unload=nil end
+    if env.RhythmV3V21Unload==unload then env.RhythmV3V21Unload=nil end
 end
-env.RhythmV3V20Unload=unload
+env.RhythmV3V21Unload=unload
 connect(UIS.InputBegan,function(input,processed)
-    if UIS:GetFocusedTextBox() then return end
+    if input.UserInputType~=Enum.UserInputType.Keyboard or UIS:GetFocusedTextBox() then return end
     local k=input.KeyCode
-    if assist.binding then
-        if k==Enum.KeyCode.Escape then assist.binding=false
-        elseif k==Enum.KeyCode.F1 or k==Enum.KeyCode.F2 or k==Enum.KeyCode.F3 or k==Enum.KeyCode.F6 or k==Enum.KeyCode.F11 or k==Enum.KeyCode.F12 then
-            assist.hotkey=k; assist.binding=false
-        else return end
-        refreshUI(); return
+    if binds.waiting then
+        binds.assign(k); refreshUI()
+        return
     end
     for i,code in ipairs(keys) do if k==code and not keySeen[names[i]] then keySeen[names[i]]=true; refreshDiagnostics() end end
-    if k==Enum.KeyCode.F5 then panel.Visible=not panel.Visible; refreshUI()
-    elseif k==Enum.KeyCode.F4 then capture()
-    elseif k==Enum.KeyCode.F7 then captureLane()
-    elseif k==assist.hotkey or k==Enum.KeyCode.F8 then toggle()
-    elseif k==Enum.KeyCode.F9 then reset()
-    elseif k==Enum.KeyCode.F10 then unload() end
+    if k==binds.values.Menu then panel.Visible=not panel.Visible; refreshUI()
+    elseif k==binds.values.Capture then capture()
+    elseif k==binds.values.Lane then captureLane()
+    elseif k==binds.values.Assist or k==binds.values.Secondary then toggle()
+    elseif k==binds.values.Reset then reset()
+    elseif k==binds.values.Unload then unload() end
 end)
 connect(playerGui.DescendantAdded,function(o)
     cacheLabel(o)
@@ -1489,7 +1576,7 @@ connect(RunService.RenderStepped,function(dt)
             runtimeError=tostring(err)
             lastStatus="Detector retry: "..runtimeError
             if now-lastDetectorWarning>=2 then
-                lastDetectorWarning=now; warn("[Rhythm V20] "..runtimeError)
+                lastDetectorWarning=now; warn("[Rhythm V21] "..runtimeError)
             end
             -- Do not clear the layout/queues for a one-off geometry error.
             -- Repeated faults are surfaced and stopped rather than spinning forever.
@@ -1510,4 +1597,4 @@ connect(RunService.RenderStepped,function(dt)
     frameCamera=nil; frameInset=nil; filter.cameraCF=nil
 end)
 refreshUI()
-print("[Rhythm V20] Loaded. Live GUI and diagnostics ready. F5 panel | F4 manual | F6 assist | F7 lanes | F8 toggle | F9 reset | F10 unload")
+print("[Rhythm V21] Loaded. Live GUI and diagnostics ready. See Keybinds for current shortcuts.")

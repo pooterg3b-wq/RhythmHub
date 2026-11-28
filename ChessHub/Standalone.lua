@@ -1,4 +1,4 @@
--- ChessHub V2 Standalone | private study board, no external chess engine.
+-- ChessHub V2.1 Standalone | private study board, no external chess engine.
 -- Original classical engine. Does not inspect or interact with a live game.
 local P=game:GetService("Players")
 local UIS=game:GetService("UserInputService")
@@ -274,14 +274,67 @@ local gui=new("ScreenGui",root,{Name="ChessHubStandalone",ResetOnSpawn=false,Dis
 local frame=new("Frame",gui,{Size=UDim2.fromOffset(800,520),Position=UDim2.new(.5,-400,.5,-260),BackgroundColor3=bg,BorderSizePixel=0})
 local scale=new("UIScale",frame,{Scale=1})
 local cam=workspace.CurrentCamera
-if cam then scale.Scale=math.min(1,(cam.ViewportSize.X-20)/800,(cam.ViewportSize.Y-55)/520) end
+if cam then scale.Scale=math.max(.25,math.min(1,(cam.ViewportSize.X-20)/800,(cam.ViewportSize.Y-55)/520)) end
+new("UIStroke",frame,{Color=red,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
+new("Frame",frame,{Position=UDim2.fromOffset(0,0),Size=UDim2.new(1,0,0,3),BackgroundColor3=red,BorderSizePixel=0})
 local function label(text,x,y,w,h,size)
  return new("TextLabel",frame,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),Font=Enum.Font.Code,TextSize=size or 14,TextColor3=white,BackgroundTransparency=1,TextXAlignment=Enum.TextXAlignment.Left,TextWrapped=true})
 end
 local function button(text,x,y,w,h,fn)
  local b=new("TextButton",frame,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=card,TextColor3=white,Font=Enum.Font.Code,TextSize=14,BorderSizePixel=0});b.Activated:Connect(fn);return b
 end
-label("CHESSHUB V2   /   OFFLINE STUDY",12,4,690,31,20)
+local title=label("CHESSHUB V2.1   /   OFFLINE STUDY",12,4,645,31,20)
+title.Active=true
+local headerHelp=label("DRAG",660,4,39,31,10)
+headerHelp.TextColor3=Color3.fromRGB(160,150,160)
+local controls={}
+local dragging=false
+local dragStart,dragOrigin,dragTouch
+local function bind(signal,fn)
+ local c=signal:Connect(fn);controls[#controls+1]=c;return c
+end
+local function clampPosition(x,y)
+ local size=gui.AbsoluteSize
+ local w,h=frame.AbsoluteSize.X,frame.AbsoluteSize.Y
+ frame.Position=UDim2.fromOffset(math.clamp(x,0,math.max(0,size.X-w)),math.clamp(y,0,math.max(0,size.Y-h)))
+end
+local restore=new("TextButton",gui,{Text="CHESSHUB  |  OPEN",Position=UDim2.fromOffset(12,12),Size=UDim2.fromOffset(164,30),BackgroundColor3=card,TextColor3=white,Font=Enum.Font.Code,TextSize=13,BorderSizePixel=0,Visible=false})
+new("UIStroke",restore,{Color=red,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
+local function setOpen(open)
+ dragging=false
+ frame.Visible=open
+ restore.Visible=not open
+end
+bind(restore.Activated,function() setOpen(true) end)
+local mini=button("-",712,7,33,25,function() setOpen(false) end)
+mini.TextSize=20
+local exit=button("X",751,7,37,25,function() gui:Destroy() end)
+exit.BackgroundColor3=red
+bind(title.InputBegan,function(input)
+ if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+  dragging=true
+  dragTouch=input.UserInputType==Enum.UserInputType.Touch and input or nil
+  dragStart=Vector2.new(input.Position.X,input.Position.Y)
+  dragOrigin=frame.AbsolutePosition-gui.AbsolutePosition
+ end
+end)
+bind(UIS.InputChanged,function(input)
+ if not dragging then return end
+ if (dragTouch and input==dragTouch) or (not dragTouch and input.UserInputType==Enum.UserInputType.MouseMovement) then
+  local delta=Vector2.new(input.Position.X,input.Position.Y)-dragStart
+  clampPosition(dragOrigin.X+delta.X,dragOrigin.Y+delta.Y)
+ end
+end)
+bind(UIS.InputEnded,function(input)
+ if (dragTouch and input==dragTouch) or input.UserInputType==Enum.UserInputType.MouseButton1 then dragging=false;dragTouch=nil end
+end)
+if cam then
+ bind(cam:GetPropertyChangedSignal("ViewportSize"),function()
+  scale.Scale=math.max(.25,math.min(1,(cam.ViewportSize.X-20)/800,(cam.ViewportSize.Y-55)/520))
+  local p=frame.AbsolutePosition-gui.AbsolutePosition
+  clampPosition(p.X,p.Y)
+ end)
+end
 local status=label(testOK and "Engine self-check passed (20 / 400; opening lines)" or "Self-check failed: "..tostring(testError),12,36,775,24,12)
 local fenBox=new("TextBox",frame,{Position=UDim2.fromOffset(12,478),Size=UDim2.fromOffset(560,30),Text=START,ClearTextOnFocus=false,BackgroundColor3=card,TextColor3=white,Font=Enum.Font.Code,TextSize=12,TextXAlignment=Enum.TextXAlignment.Left})
 local report=new("ScrollingFrame",frame,{Position=UDim2.fromOffset(390,102),Size=UDim2.fromOffset(398,365),BackgroundColor3=card,BorderSizePixel=0,ScrollBarThickness=5,AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.new()})
@@ -360,9 +413,12 @@ button("Load FEN",579,478,100,30,function()
  if check(p,-p.t) then output.Text="Invalid FEN: side not to move is in check.";return end
  reset(p);output.Text="Manual position loaded."
 end)
-local connection
-button("Close",686,478,102,30,function() gen+=1;if connection then connection:Disconnect() end;gui:Destroy() end)
-connection=UIS.InputBegan:Connect(function(i) if i.KeyCode==Enum.KeyCode.RightShift and not UIS:GetFocusedTextBox() then frame.Visible=not frame.Visible end end)
-gui.Destroying:Connect(function() gen+=1;if connection then connection:Disconnect() end end)
+button("Close",686,478,102,30,function() gui:Destroy() end)
+bind(UIS.InputBegan,function(i) if i.KeyCode==Enum.KeyCode.RightShift and not UIS:GetFocusedTextBox() then setOpen(not frame.Visible) end end)
+gui.Destroying:Connect(function()
+ gen+=1;dragging=false
+ for _,c in ipairs(controls) do c:Disconnect() end
+ table.clear(controls)
+end)
 refresh()
 if not testOK then output.Text="Engine self-check failed; analysis disabled: "..tostring(testError) end

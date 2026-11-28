@@ -1,9 +1,9 @@
 -- Rhythm System V3 | experimental configurable autoplay prototype
 -- No remote loaders. Live game and Chimera input compatibility are unverified.
--- V18: refined shared cyan recognition and compact collapsible dashboard. V17 timing and tracking budgets unchanged.
+-- V19: red/black settings UI, custom five-way judgment and density controls. Retains V18 detection and timing.
 -- Auto calibration on startup; F7 manual fallback; F8 toggles armed state.
 -- F10 unloads. Preset percentages are intended timing choices, not scores.
-print("[Rhythm V18] Initializing...")
+print("[Rhythm V19] Initializing...")
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
@@ -16,10 +16,40 @@ local names = {"X", "C", "V", "B", "N"}
 local colors = {Color3.fromRGB(112,185,109), Color3.fromRGB(231,92,88), Color3.fromRGB(232,194,78), Color3.fromRGB(100,178,228), Color3.fromRGB(238,151,72)}
 local rng = Random.new()
 local presets = {
-    Perfect = {100, 0, 0, 0},
-    Legit = {90, 7, 2, 1},
-    Casual = {30, 38, 20, 12},
+    Perfect = {100,0,0,0,0},
+    Legit = {90,0,7,2,1},
+    Casual = {30,0,38,20,12},
 }
+local assist={smart=false,easy=3.5,peak=10,chaos=100,useRatios=false,
+    ratios={55,26,11,5,3}, hotkey=Enum.KeyCode.F6, binding=false,
+    times={},first=1,last=0,nps=0,capacity=256}
+function assist.record(now)
+    while assist.first<=assist.last and now-assist.times[(assist.first-1)%assist.capacity+1]>1 do
+        assist.first=assist.first+1
+    end
+    assist.last=assist.last+1
+    if assist.last-assist.first>=assist.capacity then assist.first=assist.last-assist.capacity+1 end
+    assist.times[(assist.last-1)%assist.capacity+1]=now
+    assist.nps=assist.last-assist.first+1
+end
+function assist.rates(mode)
+    return (assist.useRatios or mode=="Custom") and assist.ratios or presets[mode]
+end
+function assist.adjust(index,value)
+    value=math.clamp(math.floor(value+0.5),0,100)
+    local old=100-assist.ratios[index]
+    local left=100-value
+    local used=0
+    local lastOther=index==5 and 4 or 5
+    for i=1,5 do
+        if i~=index and i~=lastOther then
+            local v=math.floor(left*(old>0 and assist.ratios[i]/old or 0.25))
+            assist.ratios[i]=v; used=used+v
+        end
+    end
+    assist.ratios[lastOther]=left-used
+    assist.ratios[index]=value
+end
 local mode, offset, enabled, detector = "Perfect", 0, false, "Auto"
 local shapeMatch = false
 local template, targets, tracked, active, candidates = nil, {}, {}, {}, {}
@@ -210,6 +240,7 @@ if type(env.RhythmV3V15Unload) == "function" then pcall(env.RhythmV3V15Unload) e
 if type(env.RhythmV3V16Unload) == "function" then pcall(env.RhythmV3V16Unload) end
 if type(env.RhythmV3V17Unload) == "function" then pcall(env.RhythmV3V17Unload) end
 if type(env.RhythmV3V18Unload) == "function" then pcall(env.RhythmV3V18Unload) end
+if type(env.RhythmV3V19Unload) == "function" then pcall(env.RhythmV3V19Unload) end
 local VIM
 pcall(function() VIM = game:GetService("VirtualInputManager") end)
 local kp, kr = nil, nil
@@ -265,7 +296,7 @@ end
 local function guiGeometry(o)
     if not o.Parent or not visibleGui(o) then return end
     local sg = screenGui(o)
-    if not sg or sg.Name == "RhythmV3V18Panel" then return end
+    if not sg or sg.Name == "RhythmV3V19Panel" then return end
     local p, sz = o.AbsolutePosition, o.AbsoluteSize
     if sg.IgnoreGuiInset then p = p - (frameInset or GuiService:GetGuiInset()) end
     if sz.X < 2 or sz.Y < 2 then return end
@@ -429,7 +460,7 @@ end
 local keyIndex={X=1,C=2,V=3,B=4,N=5}
 local colorIndex={GREEN=1,RED=2,YELLOW=3,BLUE=4,ORANGE=5}
 local function cacheLabel(o)
-    if (o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox")) and not o:FindFirstAncestor("RhythmV3V18Panel") then labelCache[o]=true end
+    if (o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox")) and not o:FindFirstAncestor("RhythmV3V19Panel") then labelCache[o]=true end
 end
 local function labelPoint(o)
     if not o.Parent then return end
@@ -579,17 +610,25 @@ calibrateAuto=function(now)
     -- usable layout and tracking state until a different stable row is found.
     if #targets==5 then proposedLayout,proposalCount,proposalSource=nil,0,nil end
 end
-local function chooseTiming()
-    if mode=="Perfect" then return false,0 end
-    local p=presets[mode]; local n=rng:NextNumber(0,100)
-    if n<p[1] then return false,0 end
-    if n<p[1]+p[2] then
-        return false,rng:NextNumber(32,60)*(rng:NextInteger(0,1)==0 and -1 or 1)
+local function chooseTiming(now)
+    assist.record(now)
+    local p=assist.rates(mode)
+    if mode=="Perfect" and not assist.useRatios then return false,0 end
+    local shift=0
+    if assist.smart then
+        shift=p[1]*0.45*math.clamp((assist.nps-assist.easy)/math.max(0.1,assist.peak-assist.easy),0,1)*assist.chaos/100
     end
-    if n<p[1]+p[2]+p[3] then
-        return false,rng:NextNumber(68,105)*(rng:NextInteger(0,1)==0 and -1 or 1)
-    end
-    return true,0
+    local n=rng:NextNumber(0,100)
+    local perfect=p[1]-shift
+    local great=perfect+p[2]+shift*0.58
+    local good=great+p[3]+shift*0.24
+    local ok=good+p[4]+shift*0.11
+    if n<perfect then return false,0 end
+    if n>=ok then return true,0 end
+    local sign=rng:NextInteger(0,1)==0 and -1 or 1
+    if n<great then return false,rng:NextNumber(15,30)*sign end
+    if n<good then return false,rng:NextNumber(32,60)*sign end
+    return false,rng:NextNumber(68,105)*sign
 end
 local function nearestLane(x)
     local best,dist=nil,math.huge
@@ -634,7 +673,7 @@ local function addPool(o,kind,urgent)
     if poolIndex[o] or not o.Parent then return end
     if kind=="GUI" then
         if detector=="3D" or not o:IsA("GuiObject") or o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox") then return end
-        if o:FindFirstAncestor("RhythmV3V18Panel") then return end
+        if o:FindFirstAncestor("RhythmV3V19Panel") then return end
     elseif detector=="GUI" or not o:IsA("BasePart") then return
     elseif detector=="Auto" and (filter.isCharacter(o) or not filter.colorLane(o,"3D")) then
         filter.worldSkipped=filter.worldSkipped+1; filter.characterCache[o]=nil; filter.colorCache[o]=nil; return
@@ -893,7 +932,7 @@ local function sampleNote(o,c,s,lane,now,dt,seen)
     elseif dy< -math.max(1,laneGap*0.025) or dx>laneGap*0.16 then
         q.moves=0; q.travel=0; q.speed=nil; q.lastMotion=nil
     end
-    if q.skip==nil then q.skip,q.jitter=chooseTiming() end
+    if q.jitter==nil then q.jitter=0 end
     local speed=q.speed or 0
     if hold and speed>0 then q.sustain=true end
     if q.pendingHit and not q.hit then
@@ -913,6 +952,10 @@ local function sampleNote(o,c,s,lane,now,dt,seen)
     local isMoving=(q.moves>=2 and q.travel>=laneGap*0.055 or quick) and speed>0
     q.confirmed=isMoving
     if isMoving then
+        if q.skip==nil then
+            q.skip,q.jitter=chooseTiming(now)
+            remaining=raw-speed*(offset-q.jitter)/1000
+        end
         filter.observe(o,q,now)
         movingCount=movingCount+1; lastActivity=now
         local lead=speed*timing.queueHorizon
@@ -1067,7 +1110,7 @@ end
 local function step(dt)
     if enabled and autoScan then stepAuto(dt); return end
     if not enabled or not template then return end
-    if not template.root or not template.root.Parent then stop("Note container changed; recapture with F6."); return end
+    if not template.root or not template.root.Parent then stop("Note container changed; recapture with F4."); return end
     local now=os.clock(); local seen=seenScratch; table.clear(seen); visibleCount=0; movingCount=0
     for o in pairs(candidates) do
         if not enabled then return end
@@ -1082,113 +1125,171 @@ local function step(dt)
     if enabled then finishStep(now,seen) end
 end
 
--- GUI: deliberately separate from the game scoring system.
+-- GUI: black/red compact tabbed settings.
 local function make(class,parent,props)
     local o=Instance.new(class)
     for k,v in pairs(props or {}) do o[k]=v end
     o.Parent=parent; return o
 end
-local function corner(o,r) make("UICorner",o,{CornerRadius=UDim.new(0,r or 8)}) end
-local palette={bg=Color3.fromRGB(12,17,23), card=Color3.fromRGB(25,35,44), text=Color3.fromRGB(235,246,250), muted=Color3.fromRGB(147,169,182), accent=Color3.fromRGB(19,105,128), green=Color3.fromRGB(25,111,88), red=Color3.fromRGB(146,58,72), cyan=Color3.fromRGB(92,218,231)}
-local screen=make("ScreenGui",playerGui,{Name="RhythmV3V18Panel",ResetOnSpawn=false,IgnoreGuiInset=false,DisplayOrder=1000,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
-local panel=make("Frame",screen,{Size=UDim2.fromOffset(340,410),Position=UDim2.fromOffset(18,80),BackgroundColor3=palette.bg,BorderSizePixel=0,Active=true}); corner(panel,12)
-make("UIStroke",panel,{Color=Color3.fromRGB(47,83,94),Thickness=1})
-local function label(parent,text,x,y,w,h,size,color)
-    return make("TextLabel",parent,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundTransparency=1,Font=Enum.Font.Gotham,TextSize=size or 13,TextColor3=color or palette.text,TextXAlignment=Enum.TextXAlignment.Left})
+local palette={bg=Color3.fromRGB(11,11,13),card=Color3.fromRGB(16,16,19),text=Color3.fromRGB(231,229,232),muted=Color3.fromRGB(147,144,152),accent=Color3.fromRGB(109,18,30),red=Color3.fromRGB(198,29,49),border=Color3.fromRGB(43,40,45)}
+local screen=make("ScreenGui",playerGui,{Name="RhythmV3V19Panel",ResetOnSpawn=false,IgnoreGuiInset=false,DisplayOrder=1000,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
+local panel=make("Frame",screen,{Size=UDim2.fromOffset(506,480),Position=UDim2.fromOffset(18,80),BackgroundColor3=palette.bg,BorderSizePixel=0,Active=true})
+local ui={tabs={},pages={},modes={},sliders={},lanes={}}
+function ui.stroke(o,color)
+    return make("UIStroke",o,{Color=color or palette.border,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
 end
-local function button(parent,text,x,y,w,h,callback)
-    local b=make("TextButton",parent,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=palette.card,BorderSizePixel=0,Font=Enum.Font.GothamMedium,TextSize=13,TextColor3=palette.text,AutoButtonColor=true}); corner(b,7)
+ui.stroke(panel)
+function ui.label(parent,text,x,y,w,h,size,color)
+    return make("TextLabel",parent,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundTransparency=1,Font=Enum.Font.Code,TextSize=size or 13,TextColor3=color or palette.text,TextXAlignment=Enum.TextXAlignment.Left})
+end
+function ui.button(parent,text,x,y,w,h,callback)
+    local b=make("TextButton",parent,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=palette.card,BorderSizePixel=0,Font=Enum.Font.Code,TextSize=13,TextColor3=palette.text,AutoButtonColor=true})
+    ui.stroke(b)
     table.insert(connections,b.Activated:Connect(callback)); return b
 end
-local title=label(panel,"RHYTHM / V18",14,7,242,26,19,palette.cyan); title.Font=Enum.Font.GothamBold; title.Active=true
-label(panel,"AUTOPLAY  •  STARSTRIKE",15,32,240,11,9,palette.muted)
-local hide=button(panel,"–",270,10,25,26,function() panel.Visible=false end)
-button(panel,"×",301,10,25,26,function() unload() end)
-local show=button(screen,"LOADED",18,12,268,30,function() panel.Visible=not panel.Visible end)
-show.BackgroundColor3=palette.green
-local toggleButton=button(panel,"ENABLE AUTOPLAY",14,47,312,38,toggle)
-label(panel,"ACCURACY PRESET",14,92,310,18,11,palette.muted)
-local modeButtons={}
-for i,name in ipairs({"Perfect","Legit","Casual"}) do
-    local presetName=name
-    modeButtons[name]=button(panel,name,14+(i-1)*106,114,100,32,function() mode=presetName; status("Preset: "..mode..". Applies to new notes.") end)
-end
-local desc=label(panel,"",14,150,312,35,12,palette.muted); desc.TextWrapped=true
-label(panel,"TIMING OFFSET (ms)",14,188,180,24,11,palette.muted)
-button(panel,"−5",190,187,40,27,function() offset=math.max(-200,offset-5); refreshUI() end)
-local offsetLabel=label(panel,"0",232,187,50,27,14); offsetLabel.TextXAlignment=Enum.TextXAlignment.Center
-button(panel,"+5",286,187,40,27,function() offset=math.min(200,offset+5); refreshUI() end)
-local detectorBtn=button(panel,"Detect: Auto",14,224,150,30,function()
-    detector=detector=="Auto" and "GUI" or (detector=="GUI" and "3D" or "Auto")
-    stop("Detector changed. Rescanning.",true); disconnectWatchers(); template=nil; autoScan=true; if armed and #targets==5 then startTracking() end; refreshUI()
-end)
-local testBackend=nil
-local matchBtn=button(panel,"Test X input",176,224,150,30,function()
-    stop(); inputError=nil
-    testState="Testing X..."
-    if testBackend=="virtual" and type(kp)=="function" and type(kr)=="function" then inputBackend="executor"
-    else inputBackend=nil end
-    if send(1,true) then
-        testBackend=inputBackend
-        testState="X sent via "..tostring(inputBackend).."; verify in game"
-        task.delay(0.10,function() if alive then send(1,false) end end)
-        status("Sent X via "..tostring(inputBackend)..". Check the hit circle.")
-    else inputBackend=nil; testBackend=nil; testState="FAILED: no working input backend"; status("Input failed: "..tostring(inputError)) end
-end)
-button(panel,"Auto lanes",14,259,150,23,function()
-    if not autoLanes then reset() else nextCalibrate=0; layoutDirty=true; layoutMisses=0; status("Searching for key labels; estimated fallback is automatic.") end
-end)
-button(panel,"Estimate / F7 backup",176,259,150,23,function() viewportFallback(true) end)
-local laneLabels={}
-for i=1,5 do
-    local b=make("TextLabel",panel,{Text=names[i],Position=UDim2.fromOffset(14+(i-1)*63,286),Size=UDim2.fromOffset(58,25),BackgroundColor3=palette.card,TextColor3=colors[i],BorderSizePixel=0,Font=Enum.Font.GothamBold,TextSize=13}); corner(b,6); laneLabels[i]=b
-end
-local stat=label(panel,"",14,318,312,19,11,palette.muted)
-local message=label(panel,"",14,339,312,34,11); message.TextWrapped=true; message.TextYAlignment=Enum.TextYAlignment.Top
-local diagnostics=make("Frame",panel,{Position=UDim2.fromOffset(14,410),Size=UDim2.fromOffset(312,195),BackgroundColor3=palette.card,BorderSizePixel=0,Visible=false}); corner(diagnostics,8)
-filter.detailsButton=button(panel,"DIAGNOSTICS   +",14,374,312,27,function()
-    diagnostics.Visible=not diagnostics.Visible
-    panel.Size=UDim2.fromOffset(340,diagnostics.Visible and 619 or 410)
-    filter.detailsButton.Text=diagnostics.Visible and "DIAGNOSTICS   -" or "DIAGNOSTICS   +"
-end)
-local liveLabel=label(diagnostics,"STARTING...",10,4,292,21,13,palette.text); liveLabel.Font=Enum.Font.GothamBold
-local scanLabel=label(diagnostics,"",10,27,292,18,12,palette.muted)
-local inputLabel=label(diagnostics,"",10,48,292,29,11,palette.text); inputLabel.TextWrapped=true
-local manualLabel=label(diagnostics,"Press X C V B N to test key events",10,80,292,18,11,palette.muted)
-local pingLabel=label(diagnostics,"",10,100,292,18,11,palette.muted)
-local stabilityLabel=label(diagnostics,"",10,120,292,18,11,palette.muted)
-local perfLabel=label(diagnostics,"",10,141,292,18,11,palette.muted)
-local gapLabel=label(diagnostics,"",10,163,292,18,11,palette.muted)
+local title=ui.label(panel,"RHYTHMHUB  /  V19",12,0,405,34,15); title.Active=true
+ui.button(panel,"–",442,5,25,24,function() panel.Visible=false end)
+ui.button(panel,"×",473,5,25,24,function() unload() end)
+local show=ui.button(screen,"RHYTHMHUB",18,12,280,25,function() panel.Visible=not panel.Visible; if refreshUI then refreshUI() end end)
 local function refreshDiagnostics()
     if not alive then return end
-    local elapsed=math.max(0,math.floor(os.clock()-startedAt))
-    local pulse=elapsed%2==0 and "●" or "○"
-    local state=runtimeError and "ERROR" or (enabled and (movingCount>0 and "TRACKING" or "SCANNING") or (armed and "ARMED" or "READY / OFF"))
-    liveLabel.Text=pulse.."  "..state.."  |  "..fps.." FPS"
-    liveLabel.TextColor3=runtimeError and Color3.fromRGB(255,110,110) or Color3.fromRGB(111,225,161)
-    show.Text=pulse.." V18 | "..state.." | "..fps.." FPS"
-    show.BackgroundColor3=runtimeError and palette.red or palette.green
-    scanLabel.Text=string.format("Lanes %d/5 | %s | Moving %d",#targets,filter.source or laneSource,movingCount)
-    inputLabel.Text="Input: "..testState
-    manualLabel.Text=table.concat(names,"/")..": "..table.concat(laneHits," / ")
-    perfLabel.Text=string.format("Track %.2fms | Peak %.1f | Sample %d/%d",trackMs,peakWorkMs,sampledCount,trackedCount)
-    gapLabel.Text=string.format("Gap %.0fms (%d) | Lead %.1f | R %d",longestGap,stats.gaps,timing.inputLookahead*1000,detectorRetries)
-    stabilityLabel.Text=string.format("%s | Reject %d | Cyan %d",os.clock()<filter.starUntil and "STARSTRIKE" or "Normal",filter.mismatches,filter.starQueued)
-    pingLabel.Text=string.format("Holds: %d/%d | Expired: %d | Q: %d",stats.completed,stats.holds,stats.expired,(function() local n=0; for _,q in pairs(pending) do n=n+#q end; return n end)())
+    local state=runtimeError and "ERROR" or (enabled and (movingCount>0 and "TRACKING" or "SCANNING") or (armed and "ARMED" or "OFF"))
+    show.Text="V19 | "..state.." | "..fps.." FPS"
+    show.TextColor3=runtimeError and palette.red or palette.text
+    if not panel.Visible then return end
+    ui.status.Text=state.." | "..fps.." FPS | "..#targets.."/5 lanes"
+    ui.diagnostic.Text=string.format("State: %s\nFPS: %d\nLanes: %d/5 (%s)\nMoving: %d / %d\nHits: %d | Skips: %d\nHolds: %d/%d | Expired: %d\nTrack: %.2f ms | Peak: %.1f ms\nWorst gap: %.0f ms (%d)\nRetries: %d | Rejects: %d\nStarstrike: %s | Cyan: %d\nInput: %s\n%s",state,fps,#targets,filter.source or laneSource,movingCount,trackedCount,stats.attempts,stats.skipped,stats.completed,stats.holds,stats.expired,trackMs,peakWorkMs,longestGap,stats.gaps,detectorRetries,filter.mismatches,os.clock()<filter.starUntil and "ACTIVE" or "Normal",filter.starQueued,testState,lastStatus)
 end
+make("Frame",panel,{Position=UDim2.fromOffset(143,35),Size=UDim2.fromOffset(1,437),BackgroundColor3=palette.border,BorderSizePixel=0})
+function ui.selectTab(name)
+    for n,p in pairs(ui.pages) do p.Visible=n==name; ui.tabs[n].BackgroundColor3=n==name and palette.accent or palette.bg end
+end
+function ui.page(name,index,height)
+    local p=make("ScrollingFrame",panel,{Position=UDim2.fromOffset(153,42),Size=UDim2.fromOffset(344,402),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,ScrollBarImageColor3=palette.red,CanvasSize=UDim2.fromOffset(0,height),ScrollingDirection=Enum.ScrollingDirection.Y,Visible=false})
+    ui.pages[name]=p
+    ui.tabs[name]=ui.button(panel,"◇ "..name,8,43+(index-1)*36,127,30,function() ui.selectTab(name) end)
+    ui.tabs[name].TextXAlignment=Enum.TextXAlignment.Left
+    return p
+end
+function ui.section(p,name,y)
+    local l=ui.label(p,name,2,y,326,22,13)
+    l.TextColor3=palette.muted
+    make("Frame",p,{Position=UDim2.fromOffset(2,y+22),Size=UDim2.fromOffset(326,1),BackgroundColor3=palette.border,BorderSizePixel=0})
+end
+function ui.check(p,name,y,callback)
+    local b=ui.button(p,"",2,y,326,25,callback)
+    b.TextXAlignment=Enum.TextXAlignment.Left
+    local mark=make("Frame",b,{Position=UDim2.fromOffset(306,5),Size=UDim2.fromOffset(14,14),BackgroundColor3=palette.bg,BorderSizePixel=0})
+    ui.stroke(mark,palette.red)
+    local inner=make("Frame",mark,{Position=UDim2.fromOffset(3,3),Size=UDim2.fromOffset(8,8),BackgroundColor3=palette.red,BorderSizePixel=0})
+    b.Text="  "..name
+    return inner
+end
+function ui.slider(p,name,y,lo,hi,step,read,write,format)
+    local b=make("TextButton",p,{Text="",Position=UDim2.fromOffset(2,y),Size=UDim2.fromOffset(326,22),BackgroundColor3=palette.bg,BorderSizePixel=0,AutoButtonColor=false,Active=true})
+    ui.stroke(b)
+    local fill=make("Frame",b,{Size=UDim2.fromScale(0,1),BackgroundColor3=palette.accent,BorderSizePixel=0})
+    local l=ui.label(b,name,6,0,239,22,12); l.ZIndex=3
+    local v=ui.label(b,"",242,0,77,22,12); v.TextXAlignment=Enum.TextXAlignment.Right; v.ZIndex=3
+    local function update(x)
+        local n=lo+(hi-lo)*math.clamp((x-b.AbsolutePosition.X)/math.max(1,b.AbsoluteSize.X),0,1)
+        write(math.clamp(math.floor(n/step+0.5)*step,lo,hi))
+        if refreshUI then refreshUI() end
+    end
+    table.insert(connections,b.InputBegan:Connect(function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton1 then ui.dragSlider=update; update(input.Position.X) end
+    end))
+    table.insert(ui.sliders,function()
+        local n=read()
+        fill.Size=UDim2.fromScale(math.clamp((n-lo)/(hi-lo),0,1),1)
+        v.Text=string.format(format,n)
+    end)
+end
+table.insert(connections,UIS.InputChanged:Connect(function(i)
+    if ui.dragSlider and i.UserInputType==Enum.UserInputType.MouseMovement then ui.dragSlider(i.Position.X) end
+end))
+table.insert(connections,UIS.InputEnded:Connect(function(i)
+    if i.UserInputType==Enum.UserInputType.MouseButton1 then ui.dragSlider=nil end
+end))
+do
+    local p=ui.page("Rhythm",1,492)
+    ui.section(p,"Note Assist",0)
+    ui.enabledMark=ui.check(p,"Enable Note Assist",29,toggle)
+    ui.label(p,"Assist Hotkey",6,60,220,24,12)
+    ui.hotkey=ui.button(p,"[F6]",257,60,71,23,function() assist.binding=true; refreshUI() end)
+    ui.label(p,"Assist Mode",6,87,318,19,12)
+    for i,n in ipairs({"Legit","Perfect","Casual","Custom"}) do
+        local m=n
+        ui.modes[n]=ui.button(p,n,2+(i-1)*82,110,80,24,function() mode=m; status("Mode: "..m.." (new notes)") end)
+    end
+    ui.smartMark=ui.check(p,"Smart Judgment (Density)",145,function() assist.smart=not assist.smart; refreshUI() end)
+    ui.slider(p,"Easy Ceiling (NPS)",177,0.5,15,0.5,function() return assist.easy end,function(v) assist.easy=math.min(v,assist.peak-0.5) end,"%.1f")
+    ui.slider(p,"Dense Peak (NPS)",205,1,25,0.5,function() return assist.peak end,function(v) assist.peak=math.max(v,assist.easy+0.5) end,"%.1f")
+    ui.slider(p,"Dense Chaos Scale",233,0,100,1,function() return assist.chaos end,function(v) assist.chaos=v end,"%d%%")
+    ui.section(p,"Judgment Ratios",260)
+    ui.ratioMark=ui.check(p,"Use Judgment Sliders",289,function() assist.useRatios=not assist.useRatios; refreshUI() end)
+    for i,n in ipairs({"Perfect","Great","Good","OK","Miss"}) do
+        local j=i
+        ui.slider(p,n,321+(i-1)*28,0,100,1,function() return assist.ratios[j] end,function(v) assist.adjust(j,v) end,"%d%%")
+    end
+    ui.label(p,"Targets only; actual game ratings may vary.",4,464,325,20,11,palette.muted)
+end
+do
+    local p=ui.page("Highway",2,330)
+    ui.section(p,"Timing & Sustains",0)
+    ui.slider(p,"Timing Offset (ms)",31,-200,200,5,function() return offset end,function(v) offset=v end,"%+d")
+    ui.detector=ui.button(p,"Detect: Auto",2,64,326,28,function()
+        detector=detector=="Auto" and "GUI" or (detector=="GUI" and "3D" or "Auto")
+        stop("Detector changed. Rescanning.",true); disconnectWatchers(); template=nil; autoScan=true; if armed and #targets==5 then startTracking() end; refreshUI()
+    end)
+    ui.button(p,"Auto lanes / recalibrate",2,100,326,28,function()
+        if not autoLanes then reset() else nextCalibrate=0; layoutDirty=true; layoutMisses=0; status("Searching for lane labels.") end
+    end)
+    ui.button(p,"Estimate lanes / F7 backup",2,136,326,28,function() viewportFallback(true) end)
+    ui.button(p,"Manual note capture [F4]",2,172,326,28,capture)
+    for i=1,5 do
+        local l=ui.label(p,names[i],5+(i-1)*65,213,63,25,12,colors[i]); ui.lanes[i]=l
+    end
+    ui.label(p,"Automatic holds, rapid taps and Starstrike",4,249,325,21,11,palette.muted)
+end
+do
+    local p=ui.page("Diagnostics",3,400)
+    ui.section(p,"Live diagnostics",0)
+    ui.diagnostic=ui.label(p,"",4,29,326,300,12); ui.diagnostic.TextYAlignment=Enum.TextYAlignment.Top; ui.diagnostic.TextWrapped=true
+    ui.button(p,"Test X input",2,340,326,29,function()
+        stop(); inputError=nil; inputBackend=nil; testState="Testing X..."
+        if send(1,true) then
+            testState="X sent via "..tostring(inputBackend).."; verify in game"
+            task.delay(0.10,function() if alive then send(1,false) end end)
+            status(testState)
+        else inputBackend=nil; testState="FAILED: "..tostring(inputError); status(testState) end
+    end)
+end
+do
+    local p=ui.page("Preference",4,310)
+    ui.section(p,"Preferences",0)
+    ui.button(p,"Reset judgment settings",2,32,326,28,function()
+        assist.ratios={55,26,11,5,3}; assist.smart=false; assist.useRatios=false; assist.easy=3.5; assist.peak=10; assist.chaos=100; mode="Perfect"; refreshUI()
+    end)
+    ui.button(p,"Reset calibration [F9]",2,70,326,28,reset)
+    ui.button(p,"Hide panel [F5]",2,108,326,28,function() panel.Visible=false end)
+    ui.button(p,"Unload [F10]",2,146,326,28,function() unload() end)
+    ui.label(p,"F8 is a secondary assist toggle.",4,190,326,20,12,palette.muted)
+end
+ui.status=ui.label(panel,"",10,451,484,22,12,palette.muted)
+ui.selectTab("Rhythm")
 refreshUI=function()
     if not alive then return end
-    toggleButton.Text=armed and "DISABLE AUTOPLAY  [F8]" or "ENABLE AUTOPLAY  [F8]"
-    toggleButton.BackgroundColor3=armed and palette.green or palette.accent
-    for n,b in pairs(modeButtons) do b.BackgroundColor3=n==mode and palette.accent or palette.card end
-    local p=presets[mode]
-    desc.Text=string.format("Target mix: %d%% perfect / %d%% good / %d%% OK / %d%% miss",p[1],p[2],p[3],p[4])
-    offsetLabel.Text=tostring(offset)
-    detectorBtn.Text="Detect: "..detector; matchBtn.Text="Test X input"
-    for i,b in ipairs(laneLabels) do b.BackgroundColor3=targets[i] and palette.green or palette.card; b.Text=names[i]..(active[i] and active[i].hold and " HOLD" or (targets[i] and " ✓" or "")) end
-    stat.Text=string.format("%s | Hits %d | Scan %.2fms",os.clock()<filter.starUntil and "STARSTRIKE" or "NORMAL",stats.attempts,scanMs)
-    stat.TextColor3=os.clock()<filter.starUntil and palette.cyan or palette.muted
-    message.Text=lastStatus
+    if panel.Visible then
+        ui.enabledMark.Visible=armed
+        ui.smartMark.Visible=assist.smart
+        ui.ratioMark.Visible=assist.useRatios or mode=="Custom"
+        ui.hotkey.Text=assist.binding and "[Press key]" or "["..assist.hotkey.Name.."]"
+        for n,b in pairs(ui.modes) do b.BackgroundColor3=n==mode and palette.accent or palette.card end
+        for _,f in ipairs(ui.sliders) do f() end
+        ui.detector.Text="Detect: "..detector
+        for i,b in ipairs(ui.lanes) do b.Text=names[i]..(active[i] and active[i].hold and " HOLD" or (targets[i] and " OK" or "")) end
+    end
     refreshDiagnostics()
 end
 -- Drag by title bar. F5 also toggles panel visibility.
@@ -1209,17 +1310,24 @@ unload=function()
     stop(); alive=false; disconnectWatchers()
     for _,c in ipairs(connections) do c:Disconnect() end
     screen:Destroy()
-    if env.RhythmV3V18Unload==unload then env.RhythmV3V18Unload=nil end
+    if env.RhythmV3V19Unload==unload then env.RhythmV3V19Unload=nil end
 end
-env.RhythmV3V18Unload=unload
+env.RhythmV3V19Unload=unload
 connect(UIS.InputBegan,function(input,processed)
     if UIS:GetFocusedTextBox() then return end
     local k=input.KeyCode
+    if assist.binding then
+        if k==Enum.KeyCode.Escape then assist.binding=false
+        elseif k==Enum.KeyCode.F1 or k==Enum.KeyCode.F2 or k==Enum.KeyCode.F3 or k==Enum.KeyCode.F6 or k==Enum.KeyCode.F11 or k==Enum.KeyCode.F12 then
+            assist.hotkey=k; assist.binding=false
+        else return end
+        refreshUI(); return
+    end
     for i,code in ipairs(keys) do if k==code and not keySeen[names[i]] then keySeen[names[i]]=true; refreshDiagnostics() end end
-    if k==Enum.KeyCode.F5 then panel.Visible=not panel.Visible
-    elseif k==Enum.KeyCode.F6 then capture()
+    if k==Enum.KeyCode.F5 then panel.Visible=not panel.Visible; refreshUI()
+    elseif k==Enum.KeyCode.F4 then capture()
     elseif k==Enum.KeyCode.F7 then captureLane()
-    elseif k==Enum.KeyCode.F8 then toggle()
+    elseif k==assist.hotkey or k==Enum.KeyCode.F8 then toggle()
     elseif k==Enum.KeyCode.F9 then reset()
     elseif k==Enum.KeyCode.F10 then unload() end
 end)
@@ -1281,7 +1389,7 @@ connect(RunService.RenderStepped,function(dt)
             runtimeError=tostring(err)
             lastStatus="Detector retry: "..runtimeError
             if now-lastDetectorWarning>=2 then
-                lastDetectorWarning=now; warn("[Rhythm V18] "..runtimeError)
+                lastDetectorWarning=now; warn("[Rhythm V19] "..runtimeError)
             end
             -- Do not clear the layout/queues for a one-off geometry error.
             -- Repeated faults are surfaced and stopped rather than spinning forever.
@@ -1302,4 +1410,4 @@ connect(RunService.RenderStepped,function(dt)
     frameCamera=nil; frameInset=nil; filter.cameraCF=nil
 end)
 refreshUI()
-print("[Rhythm V18] Loaded. Live GUI and diagnostics ready. F5 panel | F6 optional manual | F7 lanes | F8 toggle | F9 reset | F10 unload")
+print("[Rhythm V19] Loaded. Live GUI and diagnostics ready. F5 panel | F4 manual | F6 assist | F7 lanes | F8 toggle | F9 reset | F10 unload")

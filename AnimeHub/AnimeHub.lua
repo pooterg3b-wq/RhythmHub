@@ -40,7 +40,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V3",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V4",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -164,12 +164,12 @@ env.AnimeHubLabelsV2=labels
 local auto=pages.Auto
 local watching=true
 local found={}
-local selected=1
 local signature=""
 local cache={}
 local pending={}
 local queue={}
 local queued={}
+local activeAssets={}
 local function viewport()
  local camera=workspace.CurrentCamera
  return camera and camera.ViewportSize or Vector2.new(1,1)
@@ -182,12 +182,11 @@ local function visibleRect(o)
  local screen=false
  while a and a~=parent do
   if a:IsA("GuiObject") then
-   if not a.Visible then return nil end
+   if not a.Visible or (a:IsA("CanvasGroup") and a.GroupTransparency>=.99) then return nil end
    if a.ClipsDescendants then
     local p,z=a.AbsolutePosition,a.AbsoluteSize
     x1=math.max(x1,p.X);y1=math.max(y1,p.Y);x2=math.min(x2,p.X+z.X);y2=math.min(y2,p.Y+z.Y)
    end
-  elseif a:IsA("CanvasGroup") and a.GroupTransparency>=.99 then return nil
   elseif a:IsA("ScreenGui") then
    if not a.Enabled then return nil end
    screen=true
@@ -206,52 +205,147 @@ local function imageKey(o)
  if b.X>0 and b.Y>0 then k=k..":"..a.X..","..a.Y..","..b.X..","..b.Y end
  return k,assetId
 end
--- Whole-word matching reduces misleading hits on generic filenames.
+-- Index exact names, reversed names, common aliases and unambiguous name tokens.
+-- This is metadata recognition, not image classification.
 local generic={}
-for word in ("anime image images asset decal picture portrait character characters hard medium easy extreme icon thumbnail background screenshot frame card art render wallpaper texture render png jpg jpeg webp test default copy edit new title name girl boy man woman face eyes power shadow light dark happy king queen rock mob ray nine twelve nine ten one two zero nine"):gmatch("%S+") do generic[word]=true end
+for w in ("anime image images asset decal picture portrait character characters hard medium easy extreme icon thumbnail background screenshot frame card art render wallpaper texture png jpg jpeg webp test default copy edit new title name girl boy man woman face eyes power shadow light dark happy king queen rock mob ray nine twelve ten one two zero ash black white red blue green orange silver gold star dragon fairy soul fire love death hero hunter family school world master cloud saint fate time no the of and in on from season episode part final"):gmatch("%S+") do generic[w]=true end
 local function words(s)
- return tostring(s or ""):gsub("([a-z])([A-Z])","%1 %2"):lower():gsub("é","e"):gsub("×","x"):gsub("[^%w]+"," "):gsub("^%s+",""):gsub("%s+$","")
+ s=tostring(s or ""):gsub("(%u)(%u%l)","%1 %2"):gsub("([a-z])([A-Z])","%1 %2"):gsub("(%a)(%d)","%1 %2"):gsub("(%d)(%a)","%1 %2"):lower()
+ s=s:gsub("é","e"):gsub("ō","o"):gsub("ū","u"):gsub("ā","a"):gsub("ï","i"):gsub("×","x")
+ return s:gsub("[^%w]+"," "):gsub("^%s+",""):gsub("%s+$","")
 end
-local function matchesName(hay,needle)
- local n=words(needle)
- if #n<4 or generic[n] or n:match("^%d+$") then return false end
- if hay==n then return true end
- if #n>=5 and (" "..hay.." "):find(" "..n.." ",1,true) then return true end
- return false
+local function compact(s) return (words(s):gsub(" ","")) end
+local function hasPhrase(h,n)
+ return (" "..h.." "):find(" "..n.." ",1,true)~=nil
 end
-local function infer(raw)
- local hay=words(raw)
- local matches={}
- if hay=="" then return matches end
- for _,a in ipairs(db) do
-  local best,character=0,nil
-  for _,n in ipairs(a.characters) do
-   if matchesName(hay,n) then
-    local nword=words(n)
-    local points=nword:find(" ",1,true) and 8 or 5
-    if points>best then best=points;character=n end
+local function tokens(s)
+ local t={};for w in s:gmatch("%S+") do t[#t+1]=w end;return t
+end
+local function useful(n)
+ return #n>=3 and not generic[n] and not n:match("^%d+$")
+end
+local extras={
+ ["Satoru Gojo"]={"Gojo","Gojou","Gojou Satoru"},
+ ["Ryomen Sukuna"]={"Sukuna","Ryoumen Sukuna"},
+ ["Izuku Midoriya"]={"Deku","Midoriya"},
+ ["Katsuki Bakugo"]={"Bakugou","Kacchan"},
+ ["Naruto Uzumaki"]={"Uzumaki Naruto","Naruto"},
+ ["Sasuke Uchiha"]={"Uchiha Sasuke","Sasuke"},
+ ["Hashirama Senju"]={"Senju Hashirama","Hashirama"},
+ ["Monkey D. Luffy"]={"Luffy","Monkey D Luffy"},
+ ["Roronoa Zoro"]={"Zoro","Roronoa Zolo"},
+ ["Sung Jinwoo"]={"Jinwoo","Sung Jin Woo","Seong Jin U"},
+ ["Eren Yeager"]={"Eren Jaeger","Eren"},
+ ["Levi Ackerman"]={"Levi","Levi Ackermann"},
+ ["Shoto Todoroki"]={"Shouto Todoroki","Todoroki"},
+ ["Goku"]={"Son Goku","Kakarot"},
+ ["L Lawliet"]={"Lawliet","L Lawliet"},
+ ["Ash Ketchum"]={"Satoshi","Ash Ketchum"},
+ ["Dragonite"]={"Kairyu","Dragonite"},
+ ["Chika Fujiwara"]={"Fujiwara Chika","Chika"},
+ ["Hitori Gotoh"]={"Hitori Goto","Bocchi"},
+ ["Sosuke Aizen"]={"Sousuke Aizen","Aizen"},
+ ["Tanjiro Kamado"]={"Tanjirou Kamado","Tanjiro"},
+ ["Zenitsu Agatsuma"]={"Zenitsu"},
+ ["Kyojuro Rengoku"]={"Kyoujurou Rengoku","Rengoku"},
+ ["Osamu Dazai"]={"Dazai"},
+ ["Ryuko Matoi"]={"Ryuuko Matoi","Ryuko"},
+ ["Kiyotaka Ayanokoji"]={"Ayanokouji","Ayanokoji"},
+ ["Ken Kaneki"]={"Kaneki"},
+ ["Rintaro Okabe"]={"Rintarou Okabe","Okarin"},
+}
+local entries={}
+local tokenOwners={}
+for _,a in ipairs(db) do
+ local e={title=a.title,titles={},characters={}}
+ local function addTitle(n)
+  local x=words(n);if useful(x) then e.titles[#e.titles+1]=x end
+ end
+ addTitle(a.title);for _,alias in ipairs(a.aliases) do addTitle(alias) end
+ for _,name in ipairs(a.characters) do
+  local full=words(name)
+  local ce={name=name,variants={},parts={}}
+  local used={}
+  local function add(v)
+   local n=words(v)
+   if useful(n) and not used[n] then used[n]=true;ce.variants[#ce.variants+1]=n end
+  end
+  add(full)
+  local ts=tokens(full)
+  if #ts>1 then
+   local reverse={};for j=#ts,1,-1 do reverse[#reverse+1]=ts[j] end
+   add(table.concat(reverse," "))
+   for _,w in ipairs(ts) do
+    if #w>=4 and useful(w) then
+     ce.parts[#ce.parts+1]=w
+     tokenOwners[w]=tokenOwners[w] or {};tokenOwners[w][a.title]=true
+    end
    end
   end
-  local explicit=matchesName(hay,a.title)
-  for _,alias in ipairs(a.aliases) do if #words(alias)>=5 and matchesName(hay,alias) then explicit=true end end
-  if explicit then best+=10 end
-  if best>0 then matches[#matches+1]={anime=a.title,character=character,score=best,source="Public asset name"} end
+  for _,alias in ipairs(extras[name] or {}) do add(alias) end
+  e.characters[#e.characters+1]=ce
  end
- table.sort(matches,function(a,b) if a.score~=b.score then return a.score>b.score end;return a.anime<b.anime end)
- return matches
+ entries[#entries+1]=e
+end
+local function ownerCount(w)
+ local n=0;for _ in pairs(tokenOwners[w] or {}) do n+=1 end;return n
+end
+local function match(h,hc,n)
+ if h==n then return 12 end
+ if hasPhrase(h,n) then return #n>=4 and 10 or 7 end
+ -- Concatenated names such as SatoruGojo or dragonite01.
+ local nc=compact(n)
+ if #nc>=6 and hc==nc then return 11 end
+ if #nc>=8 and hc:find(nc,1,true) then return 8 end
+ return 0
+end
+local function infer(raw)
+ local h=words(raw);local hc=compact(raw)
+ if h=="" then return {} end
+ local foundMatches={}
+ for _,e in ipairs(entries) do
+  local titleScore=0
+  for _,n in ipairs(e.titles) do titleScore=math.max(titleScore,match(h,hc,n)) end
+  local best,character=0,nil
+  for _,ce in ipairs(e.characters) do
+   local q=0
+   for _,n in ipairs(ce.variants) do
+    local m=match(h,hc,n)
+    if m>0 then
+     if #n<4 and h~=n then m=0
+     elseif n:find(" ",1,true) then m+=3
+     else m-=1 end
+    end
+    q=math.max(q,m)
+   end
+   for _,w in ipairs(ce.parts) do
+    if hasPhrase(h,w) then
+     local owners=ownerCount(w)
+     if owners<=2 then q=math.max(q,owners==1 and 7 or 5) end
+    end
+   end
+   if q>best then best=q;character=ce.name end
+  end
+  if best>0 or titleScore>0 then
+   local points=best+(titleScore>0 and titleScore+3 or 0)
+   foundMatches[#foundMatches+1]={anime=e.title,character=character,score=points,source="Public asset name"}
+  end
+ end
+ table.sort(foundMatches,function(x,y) if x.score~=y.score then return x.score>y.score end;return x.anime<y.anime end)
+ return foundMatches
 end
 local function queueAsset(n)
  if not n or queued[n] or pending[n] then return end
  local entry=cache[n]
  if entry and (entry.ok or os.clock()-entry.at<60) then return end
- if #queue>=20 then return end
+ if #queue>=12 then return end
  queue[#queue+1]=n;queued[n]=true
 end
-task.spawn(function()
+local function metadataWorker()
  while alive do
   local n=table.remove(queue,1)
-  if n then
-   queued[n]=nil
+  if n then queued[n]=nil end
+  if n and activeAssets[n] then
    pending[n]=true
    local ok,info=pcall(function() return Marketplace:GetProductInfoAsync(tonumber(n),Enum.InfoType.Asset) end)
    if not ok then
@@ -261,81 +355,93 @@ task.spawn(function()
    local assetName=ok and type(info)=="table" and tostring(info.Name or "") or ""
    cache[n]={ok=assetName~="",at=os.clock(),name=assetName,matches=infer(assetName)}
    pending[n]=nil
-   task.wait(.55)
-  else task.wait(.2) end
+   task.wait(.4)
+  else task.wait(.15) end
  end
-end)
-local result=text(auto,"Waiting for a visible practice question...",0,84,446,66,16,C.white)
-text(auto,"AUTO DETECTION  /  character cards only\nStarts automatically; no area selection required.",0,0,446,40,12,C.muted)
+end
+task.spawn(metadataWorker)
+task.spawn(metadataWorker)
+local result=text(auto,"Waiting for a visible practice question...",0,75,446,54,17,C.white)
+text(auto,"AUTO DETECTION / ALL FOUR CLUES",0,0,446,20,13,C.muted)
 local monitorBtn
-local preview=new("ImageLabel",auto,{Position=UDim2.fromOffset(0,154),Size=UDim2.fromOffset(102,120),BackgroundColor3=C.panel,Image="",ScaleType=Enum.ScaleType.Fit,BorderSizePixel=0})
-stroke(preview)
-local detail=text(auto,"",112,154,334,120,12,C.muted)
-local extra=text(auto,"Recognizes descriptive asset names, not image pixels.",0,280,446,68,12,C.muted)
+local panels={}
+for i=1,4 do
+ local x=(i-1)*113
+ local slot=new("Frame",auto,{Position=UDim2.fromOffset(x,134),Size=UDim2.fromOffset(107,162),BackgroundColor3=C.panel,BorderSizePixel=0})
+ stroke(slot)
+ local pic=new("ImageLabel",slot,{Position=UDim2.fromOffset(3,3),Size=UDim2.fromOffset(101,94),BackgroundTransparency=1,Image="",ScaleType=Enum.ScaleType.Fit})
+ local caption=text(slot,"Clue "..i.."\nWaiting",4,99,99,60,11,C.muted)
+ caption.TextXAlignment=Enum.TextXAlignment.Center
+ caption.TextYAlignment=Enum.TextYAlignment.Top
+ panels[i]={pic=pic,caption=caption,slot=slot}
+end
+local extra=text(auto,"Waiting for visible clue cards.",0,303,446,43,11,C.muted)
+local green=Color3.fromRGB(115,220,155)
+local amber=Color3.fromRGB(245,201,110)
 local function candidates(f)
  local label=labels[f.key]
- if label and label.anime then return {{anime=label.anime,character=label.character,score=30,source="Saved reference"}} end
- if type(memory[f.key])=="string" then return {{anime=memory[f.key],score=25,source="Saved reference"}} end
+ if type(label)=="table" and label.anime then return {{anime=label.anime,character=label.character,score=35,source="Saved reference"}} end
+ if type(memory[f.key])=="string" then return {{anime=memory[f.key],score=30,source="Saved reference"}} end
  local e=f.assetId and cache[f.assetId]
  return e and e.matches or {}
 end
 local function update()
  local votes={}
- for _,f in ipairs(found) do
-  local c=candidates(f)
-  -- Only the most credible candidates from each image contribute.
-  local top=c[1] and c[1].score or 0
-  for _,m in ipairs(c) do
-   if m.score==top then
-    local v=votes[m.anime] or {anime=m.anime,score=0,clues=0}
-    v.score+=m.score;v.clues+=1;votes[m.anime]=v
-   end
+ local matched=0
+ for i=1,4 do
+  local panel=panels[i];local f=found[i]
+  panel.caption.TextColor3=C.muted
+  if not f then
+   panel.pic.Image="";panel.caption.Text="Clue "..i.."\nWaiting"
+  else
+   panel.pic.Image=f.image;panel.pic.ImageRectOffset=f.offset;panel.pic.ImageRectSize=f.size
+   local list=candidates(f);local e=f.assetId and cache[f.assetId];local top=list[1]
+   if top then
+    matched+=1
+    local tied=list[2] and top.score==list[2].score
+    panel.caption.Text=(top.character or top.anime).."\n"..(tied and "Ambiguous" or (top.character and top.anime or "Name match"))
+    panel.caption.TextColor3=tied and amber or green
+    -- Multiple plausible candidates can corroborate each other across cards.
+    for _,m in ipairs(list) do
+     if m.score>=math.max(5,top.score-3) then
+      local v=votes[m.anime] or {anime=m.anime,score=0,clues=0}
+      v.score+=m.score;v.clues+=1;votes[m.anime]=v
+     end
+    end
+   elseif e and e.ok then
+    panel.caption.Text="Unidentified\n"..e.name:sub(1,58)
+   elseif e then panel.caption.Text="Metadata unavailable"
+   elseif f.assetId then panel.caption.Text="Checking name..."
+   else panel.caption.Text="Unknown image ID" end
   end
  end
- local sorted={}
- for _,v in pairs(votes) do sorted[#sorted+1]=v end
- table.sort(sorted,function(a,b) if a.clues~=b.clues then return a.clues>b.clues end;if a.score~=b.score then return a.score>b.score end;return a.anime<b.anime end)
- local f=found[selected]
- if not f then
-  preview.Image="";detail.Text=""
+ local ranked={}
+ for _,v in pairs(votes) do ranked[#ranked+1]=v end
+ table.sort(ranked,function(x,y) if x.clues~=y.clues then return x.clues>y.clues end;if x.score~=y.score then return x.score>y.score end;return x.anime<y.anime end)
+ if #found==0 then
   result.Text=watching and "Waiting for a visible practice question..." or "Watcher paused."
-  extra.Text="Clues will be detected automatically when the question appears."
-  return
- end
- preview.Image=f.image;preview.ImageRectOffset=f.offset;preview.ImageRectSize=f.size
- local c=candidates(f);local e=f.assetId and cache[f.assetId]
- if c[1] then
-  local n=c[1]
-  local tied=c[2] and c[2].score==n.score
-  detail.Text=("Image %d/%d\n"):format(selected,#found)..(n.character or "Character unknown").."\n"..(tied and "Multiple possible anime" or n.anime).."\n"..n.source
- elseif e and e.ok then
-  detail.Text=("Image %d/%d\nAsset name: %s\nNo reliable name match"):format(selected,#found,e.name)
- elseif e then
-  detail.Text=("Image %d/%d\nPublic metadata unavailable"):format(selected,#found)
+  result.TextColor3=C.white
+  extra.Text="All four clues update automatically."
+ elseif ranked[1] then
+  local first,second=ranked[1],ranked[2]
+  local ambiguous=second and first.clues==second.clues and math.abs(first.score-second.score)<=2
+  result.TextColor3=ambiguous and amber or green
+  result.Text=(ambiguous and "Possible: " or "Suggested: ")..first.anime..(ambiguous and (" / "..second.anime) or "")
+  local alts={};for i=2,math.min(3,#ranked) do alts[#alts+1]=ranked[i].anime end
+  extra.Text=("Name matches: %d/%d | Supporting clues: %d"):format(matched,#found,first.clues)..(#alts>0 and ("\nAlso: "..table.concat(alts," / ")) or "\nMetadata-based estimate; verify manually.")
  else
-  detail.Text=("Image %d/%d\n%s"):format(selected,#found,f.assetId and "Checking public asset name..." or "No supported asset ID")
- end
- if sorted[1] then
-  local a,b=sorted[1],sorted[2]
-  local ambiguous=b and a.clues==b.clues and a.score==b.score
-  result.Text=(ambiguous and "Possible anime:\n" or "Suggested anime:\n")..a.anime..(ambiguous and (" / "..b.anime) or "")
-  local alts={}
-  for i=2,math.min(3,#sorted) do alts[#alts+1]=sorted[i].anime end
-  extra.Text=("Matched %d/%d visible clues."):format(a.clues,#found)..(#alts>0 and ("\nOther: "..table.concat(alts," / ")) or "").."\nName-based suggestion; verify before answering."
- else
-  result.Text="Unknown anime — "..#found.." visible clue(s)"
-  extra.Text="No reliable title or character name in available metadata. A visual model or labeled reference is needed."
+  result.TextColor3=amber
+  result.Text="Unknown anime | "..#found.." visible clue(s)"
+  extra.Text="Generic or unavailable asset names cannot identify pixels. No visual model is installed."
  end
 end
-monitorBtn=button(auto,"Pause watcher",0,45,143,31,function()
+monitorBtn=button(auto,"Pause watcher",0,30,216,32,function()
  watching=not watching;monitorBtn.Text=watching and "Pause watcher" or "Resume watcher"
- if not watching then found={};selected=1;signature="";update() end
+ if not watching then found={};activeAssets={};signature="";update();status.Text="AUTO | paused" end
 end)
-button(auto,"Next image",151,45,143,31,function()
- if #found>0 then selected=selected%#found+1;update() end
-end)
-button(auto,"Refresh",302,45,144,31,function()
- signature="";for k,e in pairs(cache) do if not e.ok then cache[k]=nil end end
+button(auto,"Retry metadata",230,30,216,32,function()
+ for k,e in pairs(cache) do if not e.ok then cache[k]=nil end end
+ signature=""
 end)
 local function scan()
  local v=viewport()
@@ -384,12 +490,16 @@ local function scan()
   end
  end
  table.sort(unique,function(a,b) if a.x~=b.x then return a.x<b.x end;return a.key<b.key end)
- local keys={}
- for _,f in ipairs(unique) do keys[#keys+1]=f.key;queueAsset(f.assetId) end
+ local keys={};activeAssets={}
+ for _,f in ipairs(unique) do keys[#keys+1]=f.key;if f.assetId then activeAssets[f.assetId]=true end end
  local sig=table.concat(keys,"|")
- if sig~=signature then signature=sig;selected=1 end
+ if sig~=signature then
+  signature=sig
+  -- Discard queued lookups from the previous question, but keep completed cache entries.
+  local keep={};for _,n in ipairs(queue) do if activeAssets[n] then keep[#keep+1]=n else queued[n]=nil end end;queue=keep
+ end
+ for _,f in ipairs(unique) do queueAsset(f.assetId) end
  found=unique
- selected=math.max(1,math.min(selected,#found))
  update()
  if not answer then status.Text="AUTO | waiting for the anime answer box"
  elseif #found==0 then status.Text="AUTO | answer box detected; waiting for clue cards"
@@ -441,7 +551,7 @@ text(settings,#db.." candidate titles\n"..characterCount.." character-name entri
 local keyBtn
 keyBtn=button(settings,"Menu key: RightShift",0,84,446,33,function() rebinding=true;keyBtn.Text="Press a key (Esc cancels)" end)
 button(settings,"Restore default shortcut",0,126,446,33,function() key=Enum.KeyCode.RightShift;rebinding=false;keyBtn.Text="Menu key: "..key.Name end)
-text(settings,"Lookup: enter multiple clues separated by commas.\nClues: exact matches only, manually supplied IDs.\nPractice: independent character-name quiz.\nAuto: detects visible portrait cards and checks public asset names. No pixel recognition or answer submission.",0,171,446,147,13,C.muted)
+text(settings,"Lookup: enter multiple clues separated by commas.\nClues: exact matches only, manually supplied IDs.\nPractice: independent character-name quiz.\nAuto: all four clues, name and alias matching. No pixel recognition or answer submission.",0,171,446,147,13,C.muted)
 bind(UIS.InputBegan,function(i)
  if i.UserInputType~=Enum.UserInputType.Keyboard or UIS:GetFocusedTextBox() then return end
  if rebinding then if i.KeyCode~=Enum.KeyCode.Escape and i.KeyCode~=Enum.KeyCode.Unknown then key=i.KeyCode end;rebinding=false;keyBtn.Text="Menu key: "..key.Name;return end

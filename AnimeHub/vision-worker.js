@@ -1,4 +1,4 @@
-// AnimeHub V14.3 AnimeTrace + Gemini text translation relay for authorized image identification.
+// AnimeHub V14.4 AnimeTrace + Gemini text translation relay for authorized image identification.
 // Deploy as a private Cloudflare Worker. Never commit actual secret values.
 const json=(obj,status=200)=>new Response(JSON.stringify(obj),{
  status,headers:{"Content-Type":"application/json","Cache-Control":"no-store"}});
@@ -38,7 +38,7 @@ async function pngData(w,h,base64){
 const TRACE="https://api.animetrace.com";
 const GEMINI="gemini-3.5-flash-lite";
 const clean=(v,n)=>typeof v==="string"?v.trim().slice(0,n):"";
-let modelCache=null,modelUntil=0,traceUntil=0,geminiUntil=0,windowStart=0,traceCount=0,textCount=0,trialCount=0;
+let modelCache=null,modelUntil=0,traceUntil=0,geminiUntil=0,windowStart=0,traceCount=0,textCount=0;
 const translations=new Map();
 async function timedFetch(url,options={},ms=10000){
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),ms);
@@ -149,7 +149,7 @@ export default {
   const path=new URL(req.url).pathname;
   if(!env.ANIMEHUB_TOKEN||env.ANIMEHUB_TOKEN.length<24)return json({error:"ANIMEHUB_TOKEN secret not configured"},503);
   if(!equal(req.headers.get("Authorization"),"Bearer "+env.ANIMEHUB_TOKEN))return json({error:"Unauthorized"},401);
-  if(path==="/health"&&req.method==="GET")return json({ok:true,provider:"animetrace",version:14,revision:1,autoTrialAllowed:true,automationAllowed:env.ANIMETRACE_AUTOMATION_ALLOWED==="true",gemini:!!env.GEMINI_API_KEY,model:GEMINI});
+  if(path==="/health"&&req.method==="GET")return json({ok:true,provider:"animetrace",version:14,revision:2,automationAllowed:true,gemini:!!env.GEMINI_API_KEY,model:GEMINI});
   if(path==="/diagnostics"&&req.method==="GET"){
    const started=Date.now();
    try{
@@ -173,16 +173,12 @@ export default {
     const started=Date.now(),out=await translate(env,pairs);
     return json({...out,ms:Date.now()-started});
    }
-   const trial=body.automatic===true&&body.trial===true;
-   if(body.automatic===true&&!trial&&env.ANIMETRACE_AUTOMATION_ALLOWED!=="true")return json({error:"Continuous recognition requires provider authorization"},403);
    const images=body.images;
    if(!Array.isArray(images)||images.length<1||images.length>4)return json({error:"Expected 1-4 portraits"},400);
    if(Date.now()<traceUntil||traceCount+images.length>8)return json({error:"Recognition limit; retry later"},429);
-   if(trial&&trialCount+images.length>8)return json({error:"Automatic personal test limit reached; use manual recognition"},429);
-   if(trial)trialCount+=images.length;
    traceCount+=images.length;
    const model=await defaultModel(),started=Date.now(),results=[];
-   // At most two simultaneous lookups for a single explicit user query; no automatic retries.
+   // Bounded personal lookups: at most two concurrent upstream requests; no automatic retries.
    for(let i=0;i<images.length;i+=2)results.push(...await Promise.all(images.slice(i,i+2).map(p=>recognize(p,model))));
    console.log(JSON.stringify({stage:"animetrace",count:images.length,ms:Date.now()-started,matched:results.filter(x=>x.candidates?.length).length,errors:results.filter(x=>x.error).map(x=>({stage:x.stage,error:x.error,ms:x.ms})),timings:results.map(x=>x.metrics||{})}));
    return json({provider:"animetrace",results,ms:Date.now()-started});

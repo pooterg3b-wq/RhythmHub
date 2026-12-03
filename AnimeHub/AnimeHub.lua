@@ -1,16 +1,55 @@
--- AnimeHub V11 | Cloudflare vision | reference and authorized practice clue watcher.
+-- AnimeHub V12 | Cloudflare vision | reference and authorized practice clue watcher.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
 local Players=game:GetService("Players")
 local parent=Players.LocalPlayer:WaitForChild("PlayerGui")
 local db=Http:JSONDecode([==[[{"title":"Naruto","aliases":[],"characters":["Naruto Uzumaki","Sasuke Uchiha","Sakura Haruno","Kakashi Hatake","Gaara","Rock Lee","Neji Hyuga","Hinata Hyuga","Shikamaru Nara","Orochimaru"],"evidence":"Candidate only"},{"title":"Naruto Shippuden","aliases":["Naruto: Shippuden","Naruto Shippuuden"],"characters":["Naruto Uzumaki","Hashirama Senju","Madara Uchiha","Itachi Uchiha","Obito Uchiha","Minato Namikaze","Pain","Nagato","Konan","Killer Bee","Sasuke Uchiha","Kakashi Hatake"],"evidence":"Screenshot inference; exact accepted answer unverified"},{"title":"Boruto: Naruto Next Generations","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Dragon Ball","aliases":[],"characters":["Goku","Bulma","Krillin","Master Roshi","Yamcha","Tien Shinhan","Piccolo"],"evidence":"Candidate only"},{"title":"Dragon Ball Z","aliases":[],"characters":["Goku","Vegeta","Gohan","Piccolo","Trunks","Frieza","Cell","Majin Buu","Krillin"],"evidence":"Candidate only"},{"title":"Dragon Ball Super","aliases":[],"characters":["Goku","Vegeta","Beerus","Whis","Jiren","Goku Black","Zamasu","Hit","Broly"],"evidence":"Candidate only"},{"title":"One Piece","aliases":[],"characters":["Monkey D. Luffy","Roronoa Zoro","Nami","Sanji","Usopp","Tony Tony Chopper","Nico Robin","Franky","Brook","Jinbe","Trafalgar Law","Portgas D. Ace","Shanks","Boa Hancock","Buggy","Kaido"],"evidence":"Candidate only"},{"title":"Bleach","aliases":[],"characters":["Ichigo Kurosaki","Rukia Kuchiki","Orihime Inoue","Uryu Ishida","Renji Abarai","Sosuke Aizen","Byakuya Kuchiki","Kenpachi Zaraki","Kisuke Urahara","Yoruichi Shihoin"],"evidence":"Candidate only"},{"title":"Pokémon","aliases":["Pokemon","Pocket Monsters"],"characters":["Dragonite","Ash Ketchum","Pikachu","Misty","Brock","Jessie","James","Meowth","Charizard","Mewtwo","Dawn","Serena","Goh","Cynthia","Iris","May","Gary Oak","Squirtle","Bulbasaur","Eevee"],"evidence":"Screenshot inference; exact accepted answer unverified"},{"title":"Digimon Adventure","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Yu-Gi-Oh!","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Hunter x Hunter","aliases":["HxH","Hunter × Hunter"],"characters":["Gon Freecss","Killua Zoldyck","Kurapika","Leorio","Hisoka","Chrollo Lucilfer","Meruem","Neferpitou","Biscuit Krueger"],"evidence":"Candidate only"},{"title":"Death Note","aliases":[],"characters":["Light Yagami","L Lawliet","Ryuk","Misa Amane","Near","Mello","Rem","Soichiro Yagami"],"evidence":"Candidate only"},{"title":"Attack on Titan","aliases":["Shingeki no Kyojin","AOT"],"characters":["Eren Yeager","Mikasa Ackerman","Armin Arlert","Levi Ackerman","Erwin Smith","Hange Zoe","Reiner Braun","Annie Leonhart","Jean Kirstein","Sasha Blouse","Zeke Yeager"],"evidence":"Candidate only"},{"title":"Demon Slayer","aliases":["Kimetsu no Yaiba"],"characters":["Tanjiro Kamado","Nezuko Kamado","Zenitsu Agatsuma","Inosuke Hashibira","Giyu Tomioka","Shinobu Kocho","Kyojuro Rengoku","Tengen Uzui","Muzan Kibutsuji","Akaza","Doma"],"evidence":"Candidate only"},{"title":"Jujutsu Kaisen","aliases":["JJK"],"characters":["Yuji Itadori","Satoru Gojo","Megumi Fushiguro","Nobara Kugisaki","Ryomen Sukuna","Yuta Okkotsu","Suguru Geto","Maki Zenin","Toji Fushiguro","Kento Nanami","Mahito"],"evidence":"Candidate only"},{"title":"My Hero Academia","aliases":["Boku no Hero Academia","MHA"],"characters":["Izuku Midoriya","Deku","Katsuki Bakugo","Shoto Todoroki","All Might","Ochaco Uraraka","Shota Aizawa","Tomura Shigaraki","Himiko Toga","Dabi"],"evidence":"Candidate only"},{"title":"One Punch Man","aliases":[],"characters":["Saitama","Genos","Tatsumaki","Fubuki","Garou","King","Speed-o'-Sound Sonic","Bang"],"evidence":"Candidate only"},{"title":"Chainsaw Man","aliases":[],"characters":["Denji","Power","Makima","Aki Hayakawa","Pochita","Kobeni Higashiyama","Himeno","Reze"],"evidence":"Candidate only"},{"title":"Tokyo Ghoul","aliases":[],"characters":["Ken Kaneki","Touka Kirishima","Rize Kamishiro","Juuzou Suzuya","Hideyoshi Nagachika"],"evidence":"Candidate only"},{"title":"Tokyo Revengers","aliases":[],"characters":["Takemichi Hanagaki","Manjiro Sano","Mikey","Draken","Ken Ryuguji","Chifuyu Matsuno"],"evidence":"Candidate only"},{"title":"Black Clover","aliases":[],"characters":["Asta","Yuno","Noelle Silva","Yami Sukehiro","Julius Novachrono","Luck Voltia"],"evidence":"Candidate only"},{"title":"Fairy Tail","aliases":[],"characters":["Natsu Dragneel","Lucy Heartfilia","Erza Scarlet","Gray Fullbuster","Happy","Wendy Marvell","Jellal Fernandes"],"evidence":"Candidate only"},{"title":"Fullmetal Alchemist","aliases":[],"characters":["Edward Elric","Alphonse Elric","Roy Mustang","Winry Rockbell"],"evidence":"Candidate only"},{"title":"Fullmetal Alchemist: Brotherhood","aliases":["FMAB"],"characters":["Edward Elric","Alphonse Elric","Roy Mustang","Riza Hawkeye","Winry Rockbell","Ling Yao","Scar","Greed"],"evidence":"Candidate only"},{"title":"Sword Art Online","aliases":[],"characters":["Kirito","Asuna","Kazuto Kirigaya","Sinon","Leafa","Alice Zuberg"],"evidence":"Candidate only"},{"title":"JoJo's Bizarre Adventure","aliases":["JoJo","JJBA"],"characters":["Jonathan Joestar","Joseph Joestar","Jotaro Kujo","Josuke Higashikata","Giorno Giovanna","Jolyne Cujoh","Dio Brando","Bruno Bucciarati","Yoshikage Kira"],"evidence":"Candidate only"},{"title":"Spy x Family","aliases":["SPY×FAMILY"],"characters":["Anya Forger","Loid Forger","Yor Forger","Bond Forger","Damian Desmond","Becky Blackbell"],"evidence":"Candidate only"},{"title":"Solo Leveling","aliases":["Ore dake Level Up na Ken"],"characters":["Sung Jinwoo","Cha Hae-In","Igris","Beru","Yoo Jinho"],"evidence":"Candidate only"},{"title":"Dandadan","aliases":[],"characters":["Momo Ayase","Okarun","Ken Takakura","Turbo Granny","Aira Shiratori","Jiji"],"evidence":"Candidate only"},{"title":"Kaiju No. 8","aliases":[],"characters":["Kafka Hibino","Mina Ashiro","Reno Ichikawa","Kikoru Shinomiya","Soshiro Hoshina"],"evidence":"Candidate only"},{"title":"Blue Lock","aliases":[],"characters":["Yoichi Isagi","Meguru Bachira","Seishiro Nagi","Rin Itoshi","Hyoma Chigiri","Shoei Barou","Reo Mikage","Jinpachi Ego"],"evidence":"Candidate only"},{"title":"Haikyu!!","aliases":["Haikyuu","Haikyu"],"characters":["Shoyo Hinata","Tobio Kageyama","Kei Tsukishima","Toru Oikawa","Kenma Kozume","Kotaro Bokuto"],"evidence":"Candidate only"},{"title":"Kuroko's Basketball","aliases":[],"characters":["Tetsuya Kuroko","Taiga Kagami","Ryota Kise","Daiki Aomine","Seijuro Akashi"],"evidence":"Candidate only"},{"title":"Slam Dunk","aliases":[],"characters":["Hanamichi Sakuragi","Kaede Rukawa","Takenori Akagi"],"evidence":"Candidate only"},{"title":"The Seven Deadly Sins","aliases":["Nanatsu no Taizai"],"characters":["Meliodas","Ban","Diane","Escanor","Elizabeth Liones","Merlin","Gowther"],"evidence":"Candidate only"},{"title":"Fire Force","aliases":[],"characters":["Shinra Kusakabe","Arthur Boyle","Tamaki Kotatsu","Benimaru Shinmon"],"evidence":"Candidate only"},{"title":"Soul Eater","aliases":[],"characters":["Maka Albarn","Soul Evans","Death the Kid","Black Star","Tsubaki Nakatsukasa","Crona"],"evidence":"Candidate only"},{"title":"Mob Psycho 100","aliases":[],"characters":["Shigeo Kageyama","Mob","Arataka Reigen","Ritsu Kageyama","Dimple"],"evidence":"Candidate only"},{"title":"Dr. Stone","aliases":[],"characters":["Senku Ishigami","Taiju Oki","Yuzuriha Ogawa","Kohaku","Gen Asagiri","Tsukasa Shishio"],"evidence":"Candidate only"},{"title":"The Promised Neverland","aliases":[],"characters":["Emma","Norman","Ray","Isabella"],"evidence":"Candidate only"},{"title":"Assassination Classroom","aliases":[],"characters":["Koro-sensei","Nagisa Shiota","Karma Akabane","Kaede Kayano"],"evidence":"Candidate only"},{"title":"Akame ga Kill!","aliases":[],"characters":["Akame","Tatsumi","Esdeath","Mine","Leone"],"evidence":"Candidate only"},{"title":"Vinland Saga","aliases":[],"characters":["Thorfinn","Askeladd","Canute","Thorkell"],"evidence":"Candidate only"},{"title":"Berserk","aliases":[],"characters":["Guts","Griffith","Casca","Puck"],"evidence":"Candidate only"},{"title":"Code Geass","aliases":[],"characters":["Lelouch Lamperouge","C.C.","Suzaku Kururugi","Kallen Stadtfeld"],"evidence":"Candidate only"},{"title":"Cowboy Bebop","aliases":[],"characters":["Spike Spiegel","Jet Black","Faye Valentine","Edward Wong","Ein"],"evidence":"Candidate only"},{"title":"Neon Genesis Evangelion","aliases":[],"characters":["Shinji Ikari","Rei Ayanami","Asuka Langley","Misato Katsuragi","Kaworu Nagisa"],"evidence":"Candidate only"},{"title":"Gintama","aliases":[],"characters":["Gintoki Sakata","Kagura","Shinpachi Shimura","Toshiro Hijikata","Sogo Okita"],"evidence":"Candidate only"},{"title":"Inuyasha","aliases":[],"characters":["Inuyasha","Kagome Higurashi","Sesshomaru","Kikyo","Miroku","Sango"],"evidence":"Candidate only"},{"title":"Sailor Moon","aliases":[],"characters":["Usagi Tsukino","Ami Mizuno","Rei Hino","Makoto Kino","Minako Aino","Mamoru Chiba"],"evidence":"Candidate only"},{"title":"Cardcaptor Sakura","aliases":[],"characters":["Sakura Kinomoto","Syaoran Li","Tomoyo Daidouji","Keroberos"],"evidence":"Candidate only"},{"title":"Detective Conan","aliases":["Case Closed"],"characters":["Conan Edogawa","Shinichi Kudo","Ran Mouri","Ai Haibara","Kogoro Mouri"],"evidence":"Candidate only"},{"title":"Lupin the Third","aliases":[],"characters":["Arsene Lupin III","Daisuke Jigen","Goemon Ishikawa","Fujiko Mine"],"evidence":"Candidate only"},{"title":"Doraemon","aliases":[],"characters":["Doraemon","Nobita Nobi","Shizuka Minamoto","Gian","Suneo"],"evidence":"Candidate only"},{"title":"Crayon Shin-chan","aliases":[],"characters":["Shinnosuke Nohara","Misae Nohara","Hiroshi Nohara"],"evidence":"Candidate only"},{"title":"Fist of the North Star","aliases":[],"characters":["Kenshiro","Raoh","Toki"],"evidence":"Candidate only"},{"title":"Saint Seiya","aliases":[],"characters":["Pegasus Seiya","Dragon Shiryu","Cygnus Hyoga","Phoenix Ikki"],"evidence":"Candidate only"},{"title":"Yu Yu Hakusho","aliases":[],"characters":["Yusuke Urameshi","Kazuma Kuwabara","Kurama","Hiei","Toguro"],"evidence":"Candidate only"},{"title":"Rurouni Kenshin","aliases":[],"characters":["Kenshin Himura","Kaoru Kamiya","Sanosuke Sagara","Makoto Shishio"],"evidence":"Candidate only"},{"title":"Trigun","aliases":[],"characters":["Vash the Stampede","Nicholas D. Wolfwood","Meryl Stryfe"],"evidence":"Candidate only"},{"title":"Samurai Champloo","aliases":[],"characters":["Mugen","Jin","Fuu"],"evidence":"Candidate only"},{"title":"Black Butler","aliases":[],"characters":["Ciel Phantomhive","Sebastian Michaelis","Grell Sutcliff"],"evidence":"Candidate only"},{"title":"Noragami","aliases":[],"characters":["Yato","Hiyori Iki","Yukine"],"evidence":"Candidate only"},{"title":"Blue Exorcist","aliases":[],"characters":["Rin Okumura","Yukio Okumura","Shiemi Moriyama"],"evidence":"Candidate only"},{"title":"Seraph of the End","aliases":[],"characters":["Yuichiro Hyakuya","Mikaela Hyakuya","Shinoa Hiragi"],"evidence":"Candidate only"},{"title":"Bungo Stray Dogs","aliases":[],"characters":["Atsushi Nakajima","Osamu Dazai","Chuya Nakahara","Ryunosuke Akutagawa","Doppo Kunikida"],"evidence":"Candidate only"},{"title":"Durarara!!","aliases":[],"characters":["Izaya Orihara","Shizuo Heiwajima","Celty Sturluson","Mikado Ryugamine"],"evidence":"Candidate only"},{"title":"Psycho-Pass","aliases":[],"characters":["Akane Tsunemori","Shinya Kogami","Shogo Makishima"],"evidence":"Candidate only"},{"title":"Steins;Gate","aliases":[],"characters":["Rintaro Okabe","Kurisu Makise","Mayuri Shiina","Itaru Hashida"],"evidence":"Candidate only"},{"title":"Parasyte: The Maxim","aliases":[],"characters":["Shinichi Izumi","Migi","Satomi Murano"],"evidence":"Candidate only"},{"title":"Monster","aliases":[],"characters":["Kenzo Tenma","Johan Liebert","Nina Fortner"],"evidence":"Candidate only"},{"title":"Erased","aliases":["Boku dake ga Inai Machi"],"characters":["Satoru Fujinuma","Kayo Hinazuki"],"evidence":"Candidate only"},{"title":"Another","aliases":[],"characters":["Mei Misaki","Koichi Sakakibara"],"evidence":"Candidate only"},{"title":"Higurashi: When They Cry","aliases":[],"characters":["Keiichi Maebara","Rena Ryugu","Mion Sonozaki","Rika Furude"],"evidence":"Candidate only"},{"title":"Elfen Lied","aliases":[],"characters":["Lucy","Nyu","Kouta"],"evidence":"Candidate only"},{"title":"Devilman Crybaby","aliases":[],"characters":["Akira Fudo","Ryo Asuka","Miki Makimura"],"evidence":"Candidate only"},{"title":"Death Parade","aliases":[],"characters":["Decim","Chiyuki","Nona"],"evidence":"Candidate only"},{"title":"Terror in Resonance","aliases":[],"characters":["Nine","Twelve","Lisa Mishima"],"evidence":"Candidate only"},{"title":"Hellsing Ultimate","aliases":[],"characters":["Alucard","Seras Victoria","Integra Hellsing"],"evidence":"Candidate only"},{"title":"Claymore","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"D.Gray-man","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Magi: The Labyrinth of Magic","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"The Ancient Magus' Bride","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Fate/stay night","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Fate/Zero","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Fate/stay night: Unlimited Blade Works","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Re:Zero","aliases":["Re:Zero - Starting Life in Another World"],"characters":["Subaru Natsuki","Emilia","Rem","Ram","Beatrice","Echidna","Reinhard van Astrea"],"evidence":"Candidate only"},{"title":"Konosuba","aliases":["Kono Subarashii Sekai ni Shukufuku wo!"],"characters":["Kazuma Satou","Aqua","Megumin","Darkness","Wiz"],"evidence":"Candidate only"},{"title":"Overlord","aliases":[],"characters":["Ainz Ooal Gown","Albedo","Shalltear Bloodfallen","Demiurge"],"evidence":"Candidate only"},{"title":"That Time I Got Reincarnated as a Slime","aliases":["Tensei Shitara Slime Datta Ken","Tensura"],"characters":["Rimuru Tempest","Milim Nava","Benimaru","Shion","Diablo"],"evidence":"Candidate only"},{"title":"Mushoku Tensei","aliases":[],"characters":["Rudeus Greyrat","Roxy Migurdia","Eris Boreas Greyrat","Sylphiette"],"evidence":"Candidate only"},{"title":"No Game No Life","aliases":[],"characters":["Sora","Shiro","Jibril","Stephanie Dola"],"evidence":"Candidate only"},{"title":"The Rising of the Shield Hero","aliases":[],"characters":["Naofumi Iwatani","Raphtalia","Filo"],"evidence":"Candidate only"},{"title":"The Eminence in Shadow","aliases":[],"characters":["Cid Kagenou","Shadow","Alpha","Beta","Delta"],"evidence":"Candidate only"},{"title":"The Saga of Tanya the Evil","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Log Horizon","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"The Devil Is a Part-Timer!","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Cautious Hero","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Tsukimichi: Moonlit Fantasy","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Sword Art Online Alternative: Gun Gale Online","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Grimgar of Fantasy and Ash","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Is It Wrong to Try to Pick Up Girls in a Dungeon?","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Frieren: Beyond Journey's End","aliases":["Sousou no Frieren"],"characters":["Frieren","Fern","Stark","Himmel","Heiter","Eisen"],"evidence":"Candidate only"},{"title":"The Apothecary Diaries","aliases":["Kusuriya no Hitorigoto"],"characters":["Maomao","Jinshi","Gaoshun","Gyokuyou"],"evidence":"Candidate only"},{"title":"Delicious in Dungeon","aliases":["Dungeon Meshi"],"characters":["Laios Touden","Marcille Donato","Chilchuck Tims","Senshi","Falin Touden"],"evidence":"Candidate only"},{"title":"Made in Abyss","aliases":[],"characters":["Riko","Reg","Nanachi","Bondrewd"],"evidence":"Candidate only"},{"title":"To Your Eternity","aliases":[],"characters":["Fushi","March","Gugu","Tonari"],"evidence":"Candidate only"},{"title":"Land of the Lustrous","aliases":[],"characters":["Phosphophyllite","Cinnabar","Diamond","Bort"],"evidence":"Candidate only"},{"title":"Ranking of Kings","aliases":[],"characters":["Bojji","Kage","Daida","Hiling"],"evidence":"Candidate only"},{"title":"Dororo","aliases":[],"characters":["Hyakkimaru","Dororo"],"evidence":"Candidate only"},{"title":"Golden Kamuy","aliases":[],"characters":["Saichi Sugimoto","Asirpa","Yoshitake Shiraishi","Ogata Hyakunosuke"],"evidence":"Candidate only"},{"title":"Kingdom","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Hell's Paradise","aliases":[],"characters":["Gabimaru","Yamada Asaemon Sagiri","Yuzuriha"],"evidence":"Candidate only"},{"title":"Mashle: Magic and Muscles","aliases":[],"characters":["Mash Burnedead","Finn Ames","Lance Crown","Dot Barrett","Lemon Irvine"],"evidence":"Candidate only"},{"title":"Undead Unluck","aliases":[],"characters":["Andy","Fuuko Izumo","Juiz"],"evidence":"Candidate only"},{"title":"Shangri-La Frontier","aliases":[],"characters":["Sunraku","Rakuro Hizutome","Pencilgon","Oikatzo"],"evidence":"Candidate only"},{"title":"Wind Breaker","aliases":[],"characters":["Haruka Sakura","Hajime Umemiya","Hayato Suo"],"evidence":"Candidate only"},{"title":"Sakamoto Days","aliases":[],"characters":["Taro Sakamoto","Shin Asakura","Lu Shaotang","Nagumo"],"evidence":"Candidate only"},{"title":"Gachiakuta","aliases":[],"characters":["Rudo","Enjin","Zanka","Riyo"],"evidence":"Candidate only"},{"title":"Wistoria: Wand and Sword","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"The Elusive Samurai","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"World Trigger","aliases":[],"characters":["Osamu Mikumo","Yuma Kuga","Chika Amatori","Yuichi Jin"],"evidence":"Candidate only"},{"title":"Katekyo Hitman Reborn!","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Toriko","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Beelzebub","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Food Wars!","aliases":["Shokugeki no Soma"],"characters":["Soma Yukihira","Erina Nakiri","Megumi Tadokoro","Takumi Aldini"],"evidence":"Candidate only"},{"title":"Initial D","aliases":[],"characters":["Takumi Fujiwara","Keisuke Takahashi","Ryosuke Takahashi"],"evidence":"Candidate only"},{"title":"Hajime no Ippo","aliases":[],"characters":["Ippo Makunouchi","Mamoru Takamura","Ichiro Miyata"],"evidence":"Candidate only"},{"title":"Ace of Diamond","aliases":[],"characters":["Eijun Sawamura","Satoru Furuya","Kazuya Miyuki"],"evidence":"Candidate only"},{"title":"Free!","aliases":[],"characters":["Haruka Nanase","Makoto Tachibana","Rin Matsuoka"],"evidence":"Candidate only"},{"title":"Yuri!!! on Ice","aliases":[],"characters":["Yuri Katsuki","Victor Nikiforov","Yuri Plisetsky"],"evidence":"Candidate only"},{"title":"Sk8 the Infinity","aliases":[],"characters":["Reki Kyan","Langa Hasegawa","Adam"],"evidence":"Candidate only"},{"title":"Run with the Wind","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Ao Ashi","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Yowamushi Pedal","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Eyeshield 21","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Captain Tsubasa","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Chihayafuru","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Your Lie in April","aliases":[],"characters":["Kosei Arima","Kaori Miyazono","Tsubaki Sawabe"],"evidence":"Candidate only"},{"title":"Clannad","aliases":[],"characters":["Tomoya Okazaki","Nagisa Furukawa","Ushio Okazaki"],"evidence":"Candidate only"},{"title":"Toradora!","aliases":[],"characters":["Taiga Aisaka","Ryuji Takasu","Minori Kushieda"],"evidence":"Candidate only"},{"title":"Kaguya-sama: Love Is War","aliases":[],"characters":["Kaguya Shinomiya","Miyuki Shirogane","Chika Fujiwara","Yu Ishigami"],"evidence":"Candidate only"},{"title":"Horimiya","aliases":[],"characters":["Kyoko Hori","Izumi Miyamura"],"evidence":"Candidate only"},{"title":"Fruits Basket","aliases":[],"characters":["Tohru Honda","Kyo Sohma","Yuki Sohma","Shigure Sohma"],"evidence":"Candidate only"},{"title":"Kimi ni Todoke","aliases":[],"characters":["Sawako Kuronuma","Shota Kazehaya"],"evidence":"Candidate only"},{"title":"My Dress-Up Darling","aliases":[],"characters":["Marin Kitagawa","Wakana Gojo"],"evidence":"Candidate only"},{"title":"Rascal Does Not Dream of Bunny Girl Senpai","aliases":[],"characters":["Mai Sakurajima","Sakuta Azusagawa","Kaede Azusagawa"],"evidence":"Candidate only"},{"title":"The Quintessential Quintuplets","aliases":[],"characters":["Futaro Uesugi","Ichika Nakano","Nino Nakano","Miku Nakano","Yotsuba Nakano","Itsuki Nakano"],"evidence":"Candidate only"},{"title":"Rent-a-Girlfriend","aliases":[],"characters":["Kazuya Kinoshita","Chizuru Mizuhara","Mami Nanami","Ruka Sarashina"],"evidence":"Candidate only"},{"title":"Komi Can't Communicate","aliases":[],"characters":["Shoko Komi","Hitohito Tadano","Najimi Osana"],"evidence":"Candidate only"},{"title":"Don't Toy with Me, Miss Nagatoro","aliases":[],"characters":["Hayase Nagatoro","Naoto Hachioji"],"evidence":"Candidate only"},{"title":"My Teen Romantic Comedy SNAFU","aliases":[],"characters":["Hachiman Hikigaya","Yukino Yukinoshita","Yui Yuigahama"],"evidence":"Candidate only"},{"title":"Love, Chunibyo & Other Delusions","aliases":["Chuunibyou demo Koi ga Shitai!"],"characters":["Rikka Takanashi","Yuta Togashi","Sanae Dekomori","Shinka Nibutani"],"evidence":"Candidate only"},{"title":"K-On!","aliases":[],"characters":["Yui Hirasawa","Mio Akiyama","Ritsu Tainaka","Tsumugi Kotobuki","Azusa Nakano"],"evidence":"Candidate only"},{"title":"Bocchi the Rock!","aliases":[],"characters":["Hitori Gotoh","Nijika Ijichi","Ryo Yamada","Ikuyo Kita"],"evidence":"Candidate only"},{"title":"Lucky Star","aliases":[],"characters":["Konata Izumi","Kagami Hiiragi","Tsukasa Hiiragi"],"evidence":"Candidate only"},{"title":"Nichijou","aliases":[],"characters":["Yuuko Aioi","Mio Naganohara","Mai Minakami","Nano Shinonome"],"evidence":"Candidate only"},{"title":"Azumanga Daioh","aliases":[],"characters":["Chiyo Mihama","Ayumu Kasuga","Osaka","Sakaki"],"evidence":"Candidate only"},{"title":"The Melancholy of Haruhi Suzumiya","aliases":[],"characters":["Haruhi Suzumiya","Kyon","Yuki Nagato"],"evidence":"Candidate only"},{"title":"The Disastrous Life of Saiki K.","aliases":["Saiki Kusuo no Psi-nan","Saiki K","The Disastrous Life of Saiki K"],"characters":["Kusuo Saiki","Riki Nendo","Shun Kaido","Kokomi Teruhashi","Aren Kuboyasu","Kineshi Hairo","Chiyo Yumehara","Chisato Mera","Reita Toritsuka","Mikoto Aiura","Metori Saiko","Kusuke Saiki"],"evidence":"Candidate only"},{"title":"Grand Blue Dreaming","aliases":[],"characters":["Iori Kitahara","Kohei Imamura","Chisa Kotegawa"],"evidence":"Candidate only"},{"title":"Hinamatsuri","aliases":[],"characters":["Hina","Yoshifumi Nitta","Anzu"],"evidence":"Candidate only"},{"title":"Asobi Asobase","aliases":[],"characters":["Hanako Honda","Olivia","Kasumi Nomura"],"evidence":"Candidate only"},{"title":"Daily Lives of High School Boys","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Welcome to the NHK","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"March Comes in Like a Lion","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Violet Evergarden","aliases":[],"characters":["Violet Evergarden","Gilbert Bougainvillea","Claudia Hodgins"],"evidence":"Candidate only"},{"title":"Anohana","aliases":[],"characters":["Menma","Meiko Honma","Jinta Yadomi"],"evidence":"Candidate only"},{"title":"Angel Beats!","aliases":[],"characters":["Yuzuru Otonashi","Kanade Tachibana","Yuri Nakamura"],"evidence":"Candidate only"},{"title":"Charlotte","aliases":[],"characters":["Yu Otosaka","Nao Tomori"],"evidence":"Candidate only"},{"title":"Plastic Memories","aliases":[],"characters":["Isla","Tsukasa Mizugaki"],"evidence":"Candidate only"},{"title":"A Silent Voice","aliases":["Koe no Katachi"],"characters":["Shoya Ishida","Shoko Nishimiya"],"evidence":"Candidate only"},{"title":"Your Name","aliases":["Kimi no Na wa"],"characters":["Taki Tachibana","Mitsuha Miyamizu"],"evidence":"Candidate only"},{"title":"Weathering with You","aliases":[],"characters":["Hodaka Morishima","Hina Amano"],"evidence":"Candidate only"},{"title":"Suzume","aliases":[],"characters":["Suzume Iwato","Sota Munakata"],"evidence":"Candidate only"},{"title":"Spirited Away","aliases":[],"characters":["Chihiro Ogino","Haku","No-Face","Yubaba"],"evidence":"Candidate only"},{"title":"Howl's Moving Castle","aliases":[],"characters":["Howl Jenkins Pendragon","Sophie Hatter","Calcifer"],"evidence":"Candidate only"},{"title":"Princess Mononoke","aliases":[],"characters":["San","Ashitaka","Lady Eboshi"],"evidence":"Candidate only"},{"title":"My Neighbor Totoro","aliases":[],"characters":["Totoro","Satsuki Kusakabe","Mei Kusakabe"],"evidence":"Candidate only"},{"title":"Kiki's Delivery Service","aliases":[],"characters":["Kiki","Jiji","Tombo"],"evidence":"Candidate only"},{"title":"Ponyo","aliases":[],"characters":["Ponyo","Sosuke"],"evidence":"Candidate only"},{"title":"Grave of the Fireflies","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Akira","aliases":[],"characters":["Shotaro Kaneda","Tetsuo Shima"],"evidence":"Candidate only"},{"title":"Ghost in the Shell","aliases":[],"characters":["Motoko Kusanagi","Batou","Togusa"],"evidence":"Candidate only"},{"title":"Perfect Blue","aliases":[],"characters":["Mima Kirigoe","Rumi Hidaka"],"evidence":"Candidate only"},{"title":"Paprika","aliases":[],"characters":["Atsuko Chiba","Paprika"],"evidence":"Candidate only"},{"title":"Cyberpunk: Edgerunners","aliases":[],"characters":["David Martinez","Lucy Kushinada","Rebecca","Maine","Dorio","Kiwi","Pilar","Falco"],"evidence":"Candidate only"},{"title":"86 Eighty-Six","aliases":[],"characters":["Shinei Nouzen","Vladilena Milize"],"evidence":"Candidate only"},{"title":"Gurren Lagann","aliases":[],"characters":["Simon","Kamina","Yoko Littner","Nia Teppelin"],"evidence":"Candidate only"},{"title":"Kill la Kill","aliases":[],"characters":["Ryuko Matoi","Satsuki Kiryuin","Mako Mankanshoku","Senketsu"],"evidence":"Candidate only"},{"title":"Darling in the Franxx","aliases":[],"characters":["Zero Two","Hiro","Ichigo"],"evidence":"Candidate only"},{"title":"FLCL","aliases":[],"characters":["Haruko Haruhara","Naota Nandaba"],"evidence":"Candidate only"},{"title":"Puella Magi Madoka Magica","aliases":[],"characters":["Madoka Kaname","Homura Akemi","Sayaka Miki","Mami Tomoe","Kyubey"],"evidence":"Candidate only"},{"title":"Revolutionary Girl Utena","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Nana","aliases":[],"characters":["Nana Osaki","Nana Komatsu","Ren Honjo"],"evidence":"Candidate only"},{"title":"Paradise Kiss","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Beck: Mongolian Chop Squad","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Banana Fish","aliases":[],"characters":["Ash Lynx","Eiji Okumura"],"evidence":"Candidate only"},{"title":"Great Teacher Onizuka","aliases":[],"characters":["Eikichi Onizuka"],"evidence":"Candidate only"},{"title":"Odd Taxi","aliases":[],"characters":["Hiroshi Odokawa","Miho Shirakawa"],"evidence":"Candidate only"},{"title":"The Tatami Galaxy","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Mushishi","aliases":[],"characters":["Ginko"],"evidence":"Candidate only"},{"title":"Natsume's Book of Friends","aliases":[],"characters":["Takashi Natsume","Nyanko-sensei"],"evidence":"Candidate only"},{"title":"Kino's Journey","aliases":[],"characters":["Kino","Hermes"],"evidence":"Candidate only"},{"title":"Serial Experiments Lain","aliases":[],"characters":["Lain Iwakura"],"evidence":"Candidate only"},{"title":"Texhnolyze","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Ergo Proxy","aliases":[],"characters":["Re-l Mayer","Vincent Law","Pino"],"evidence":"Candidate only"},{"title":"Baccano!","aliases":[],"characters":["Isaac Dian","Miria Harvent","Firo Prochainezo"],"evidence":"Candidate only"},{"title":"Black Lagoon","aliases":[],"characters":["Revy","Rock","Dutch","Benny"],"evidence":"Candidate only"},{"title":"Dorohedoro","aliases":[],"characters":["Caiman","Nikaido","En","Shin","Noi"],"evidence":"Candidate only"},{"title":"FLCL Progressive","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Trigun Stampede","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Akudama Drive","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Pluto","aliases":[],"characters":["Gesicht","Atom","Uran"],"evidence":"Candidate only"},{"title":"Heavenly Delusion","aliases":[],"characters":["Maru","Kiruko"],"evidence":"Candidate only"},{"title":"Summer Time Rendering","aliases":[],"characters":["Shinpei Ajiro","Ushio Kofune"],"evidence":"Candidate only"},{"title":"Oshi no Ko","aliases":["My Star"],"characters":["Ai Hoshino","Aqua Hoshino","Ruby Hoshino","Kana Arima","Akane Kurokawa"],"evidence":"Candidate only"},{"title":"Lycoris Recoil","aliases":[],"characters":["Chisato Nishikigi","Takina Inoue"],"evidence":"Candidate only"},{"title":"Zom 100: Bucket List of the Dead","aliases":[],"characters":["Akira Tendo","Shizuka Mikazuki"],"evidence":"Candidate only"},{"title":"Call of the Night","aliases":[],"characters":["Nazuna Nanakusa","Ko Yamori"],"evidence":"Candidate only"},{"title":"The Case Study of Vanitas","aliases":[],"characters":["Vanitas","Noe Archiviste","Jeanne"],"evidence":"Candidate only"},{"title":"The Way of the Househusband","aliases":[],"characters":["Tatsu","Miku"],"evidence":"Candidate only"},{"title":"The 100 Girlfriends Who Really, Really, Really, Really, Really Love You","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Insomniacs After School","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Blue Box","aliases":[],"characters":["Taiki Inomata","Chinatsu Kano","Hina Chono"],"evidence":"Candidate only"},{"title":"A Sign of Affection","aliases":[],"characters":["Yuki Itose","Itsuomi Nagi"],"evidence":"Candidate only"},{"title":"Skip and Loafer","aliases":[],"characters":["Mitsumi Iwakura","Sousuke Shima"],"evidence":"Candidate only"},{"title":"Wotakoi: Love Is Hard for Otaku","aliases":[],"characters":["Narumi Momose","Hirotaka Nifuji"],"evidence":"Candidate only"},{"title":"Ouran High School Host Club","aliases":[],"characters":["Haruhi Fujioka","Tamaki Suoh","Kyoya Ootori"],"evidence":"Candidate only"},{"title":"Maid Sama!","aliases":[],"characters":["Misaki Ayuzawa","Takumi Usui"],"evidence":"Candidate only"},{"title":"Lovely Complex","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"School Rumble","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Rosario + Vampire","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Danganronpa: The Animation","aliases":[],"characters":["Makoto Naegi","Kyoko Kirigiri","Junko Enoshima","Monokuma"],"evidence":"Candidate only"},{"title":"High School DxD","aliases":[],"characters":["Issei Hyoudou","Rias Gremory","Akeno Himejima"],"evidence":"Candidate only"},{"title":"Highschool of the Dead","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Future Diary","aliases":[],"characters":["Yuno Gasai","Yukiteru Amano"],"evidence":"Candidate only"},{"title":"Deadman Wonderland","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Darwin's Game","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Tomodachi Game","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Classroom of the Elite","aliases":[],"characters":["Kiyotaka Ayanokoji","Suzune Horikita","Kei Karuizawa"],"evidence":"Candidate only"},{"title":"Kakegurui","aliases":[],"characters":["Yumeko Jabami","Mary Saotome","Kirari Momobami"],"evidence":"Candidate only"},{"title":"Talentless Nana","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"The God of High School","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Tower of God","aliases":[],"characters":["Twenty-Fifth Bam","Khun Aguero Agnis","Rak Wraithraiser","Rachel"],"evidence":"Candidate only"},{"title":"Noblesse","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Ajin: Demi-Human","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Inuyashiki","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Zatch Bell!","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Shaman King","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Medabots","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Beyblade","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Bakugan Battle Brawlers","aliases":[],"characters":[],"evidence":"Candidate only"},{"title":"Little Witch Academia","aliases":[],"characters":["Atsuko Kagari","Akko","Lotte Jansson","Sucy Manbavaran","Diana Cavendish"],"evidence":"Candidate only"}]]==])
+-- Candidate knowledge, not a claim about the game's locked roster.
+local additions={
+ ["Beastars"]={aliases={"BEASTARS"},characters={"Legoshi","Louis","Gohin","Gouhin","Haru","Juno","Jack","Bill","Riz","Melon","Gosha","Ibuki","Pina","Tem","Tao","Kibi","Aoba","Els"}},
+ ["Jujutsu Kaisen"]={aliases={"JJK"},characters={"Panda","Choso","Aoi Todo","Toge Inumaki","Maki Zenin","Nanami Kento"}},
+ ["Demon Slayer"]={aliases={"Kimetsu no Yaiba"},characters={"Kanae Kocho","Kanao Tsuyuri","Genya Shinazugawa","Muichiro Tokito","Mitsuri Kanroji","Obanai Iguro","Sanemi Shinazugawa","Gyomei Himejima"}},
+ ["Kuroko's Basketball"]={aliases={"Kuroko no Basket","Kuroko no Basuke"},characters={"Tetsuya Kuroko","Taiga Kagami","Ryota Kise","Daiki Aomine","Seijuro Akashi","Shintaro Midorima","Atsushi Murasakibara","Satsuki Momoi"}},
+ ["Komi Can't Communicate"]={aliases={"Komi-san wa Komyushou desu","Komi Can’t Communicate"},characters={"Shoko Komi","Hitohito Tadano","Najimi Osana","Shousuke Komi","Shosuke Komi","Ren Yamai","Omoharu Nakanaka","Himiko Agari"}},
+}
+for title,extra in pairs(additions) do
+ local row=nil;for _,a in ipairs(db) do if a.title:lower()==title:lower() then row=a;break end end
+ if not row then row={title=title,aliases={},characters={},evidence="Candidate only"};db[#db+1]=row end
+ for field,values in pairs(extra) do local seen={};for _,v in ipairs(row[field]) do seen[v:lower()]=true end;for _,v in ipairs(values) do if not seen[v:lower()] then row[field][#row[field]+1]=v;seen[v:lower()]=true end end end
+end
+
 
 local old=parent:FindFirstChild("AnimeHubReference")
 if old then old:Destroy() end
 local env=_G
 local memory=type(env.AnimeHubClues)=="table" and env.AnimeHubClues or {}
 env.AnimeHubClues=memory
+-- User-confirmed image references only. No guessed results or credentials on disk.
+local confirmed=type(env.AnimeHubConfirmedV12)=="table" and env.AnimeHubConfirmedV12 or {}
+env.AnimeHubConfirmedV12=confirmed
+local referenceFile="AnimeHub_Confirmed_V12.json"
+local function validKey(k) return type(k)=="string" and #k<=100 and (k:match("^%d+$") or k:match("^%d+:[%d%.%-]+,[%d%.%-]+,[%d%.%-]+,[%d%.%-]+$"))~=nil end
+local function loadConfirmed()
+ if type(readfile)~="function" then return end
+ local ok,raw=pcall(readfile,referenceFile)
+ if not ok or type(raw)~="string" or #raw>1000000 then return end
+ local valid,data=pcall(function()return Http:JSONDecode(raw)end)
+ if not valid or type(data)~="table" then return end
+ local n=0
+ for k,v in pairs(data) do
+  if validKey(k) and type(v)=="table" and type(v.anime)=="string" and #v.anime>0 and #v.anime<=200 and type(v.character)=="string" and #v.character<=160 then
+   confirmed[k]={anime=v.anime,character=v.character};n+=1;if n>=3000 then break end
+  end
+ end
+end
+loadConfirmed()
+local function saveConfirmed()
+ if type(writefile)~="function" then return "Session only (file storage unavailable)" end
+ local ok=pcall(function()writefile(referenceFile,Http:JSONEncode(confirmed))end)
+ return ok and "Saved locally" or "Session only (file save failed)"
+end
+local function referenceCount() local n=0;for _ in pairs(confirmed) do n+=1 end;return n end
 local function norm(s)
  s=tostring(s or ""):lower():gsub("é","e"):gsub("É","e"):gsub("×","x"):gsub("[^%w]","")
  return s
@@ -40,7 +79,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V11",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V12",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -143,33 +182,44 @@ local function search()
 end
 bind(query:GetPropertyChangedSignal("Text"),search)
 local c=pages.Clues
-text(c,"Manually label a reference image asset in your own practice dataset.",0,0,446,36,13,C.muted)
-local asset=field(c,"Numeric asset ID or rbxassetid://...",0,43,446,33)
-local answer=field(c,"Anime title or alias",0,85,446,33)
-local cout,cs=results(c,167,181)
-local function lookupAsset()
- local n=id(asset.Text)
- if not n then cout.Text="Enter a valid numeric asset ID.";return end
- local a=memory[n];cout.Text=a and ("Saved match: "..a.."\nSource: your manually labeled reference.") or "Unknown asset. No visual recognition model is installed."
+text(c,"Reference library: select a portrait in Auto or enter an asset ID. Confirm only after checking the answer in practice.",0,0,446,43,12,C.muted)
+local asset=field(c,"Asset ID or sprite key",0,48,446,32)
+local answer=field(c,"Confirmed anime title",0,86,446,32)
+local charField=field(c,"Confirmed character (optional)",0,124,446,32)
+local cout,cs=results(c,203,145)
+local function refreshLibrary(msg)
+ cout.Text=(msg or "Choose a visible portrait or enter an image ID.").."\n"..referenceCount().." manually confirmed references. No AI guess is saved automatically."
 end
-button(c,"Lookup ID",0,126,141,31,lookupAsset)
-button(c,"Save match",150,126,142,31,function()
- local n=id(asset.Text);local a=exactTitle(answer.Text)
- if not n or not a then cout.Text="Enter an ID and a title from the database.";return end
- memory[n]=a.title;cout.Text="Saved: "..n.." -> "..a.title.."\nSession memory only."
+local function keyFromField() local k=trim(asset.Text);if validKey(k) then return k end;return id(k) end
+button(c,"Lookup",0,164,141,32,function()
+ local n=keyFromField();local v=n and confirmed[n]
+ if v then answer.Text=v.anime;charField.Text=v.character;refreshLibrary("Confirmed: "..v.anime) else refreshLibrary("No confirmed reference.") end
 end)
-button(c,"Remove",301,126,145,31,function() local n=id(asset.Text);if n then memory[n]=nil end;cout.Text="Removed matching entry if present." end)
-cout.Text="No verified asset IDs were available from screenshots. Add your own labeled references."
--- Watch only a user-selected on-screen region in an authorized practice UI.
--- A label is never invented from an unknown asset. Crop data distinguishes sprites.
--- Automatic visible-clue recognition in a permitted practice environment.
--- Uses public asset metadata, not pixel inference. Does not inspect hidden clues or submit answers.
+button(c,"Confirm & save",150,164,142,32,function()
+ local n=keyFromField();local a=trim(answer.Text);local ch=trim(charField.Text)
+ if not n or a=="" or #a>200 or #ch>160 then refreshLibrary("Enter a valid image key and verified anime title.");return end
+ if not confirmed[n] and referenceCount()>=3000 then refreshLibrary("Reference library full.");return end
+ local canonical=exactTitle(a);confirmed[n]={anime=canonical and canonical.title or a,character=ch}
+ refreshLibrary(saveConfirmed()..": "..confirmed[n].anime)
+end)
+button(c,"Remove",301,164,145,32,function() local n=keyFromField();if n then confirmed[n]=nil end;refreshLibrary(saveConfirmed()) end)
+refreshLibrary()
+-- Automatic recognition of visible images in an authorized practice UI only.
 local Marketplace=game:GetService("MarketplaceService")
 local labels=type(env.AnimeHubLabelsV2)=="table" and env.AnimeHubLabelsV2 or {}
 env.AnimeHubLabelsV2=labels
 local auto=pages.Auto
 local watching=true
 local found={}
+local easyPriority=true
+local commonTitles={"Naruto","Naruto Shippuden","One Piece","Dragon Ball Z","Bleach","Hunter x Hunter","Death Note","Attack on Titan","Demon Slayer","Jujutsu Kaisen","My Hero Academia","One Punch Man","Chainsaw Man","Tokyo Ghoul","Black Clover","Fairy Tail","Fullmetal Alchemist: Brotherhood","Sword Art Online","JoJo\u0027s Bizarre Adventure","Spy x Family","Solo Leveling","Blue Lock","Haikyu!!","Kuroko\u0027s Basketball","Beastars","Pokémon","The Disastrous Life of Saiki K.","Komi Can\u0027t Communicate","Mob Psycho 100","Dr. Stone","Assassination Classroom","The Promised Neverland","Bungo Stray Dogs","Tokyo Revengers","The Seven Deadly Sins","Fire Force","Soul Eater","Cyberpunk: Edgerunners"}
+local function titleHints()
+ local list,seen={},{}
+ local function add(a) if type(a)=="string" and #a<=200 and not seen[a:lower()] and #list<45 then seen[a:lower()]=true;list[#list+1]=a end end
+ for _,v in pairs(confirmed) do add(v.anime) end
+ if easyPriority then for _,v in ipairs(commonTitles) do add(v) end end
+ return list
+end
 local signature=""
 local cache={}
 local pending={}
@@ -521,6 +571,7 @@ local function onlineIdentify(f,pixels,W,H,x,y,w,h)
  local generation=relay.generation
  stage(f,"Encoding image")
  local payload=encodeRGB(pixels,W,H,x,y,w,h)
+ payload.hints=titleHints()
  if not alive or not relay.enabled or generation~=relay.generation or not activeAssets[f.assetId] then return {state="AI request cancelled"} end
  relay.used+=1
  stage(f,"Waiting for vision AI")
@@ -559,6 +610,8 @@ local function onlineIdentify(f,pixels,W,H,x,y,w,h)
   end
  end
  if canonical then anime=canonical end
+ local verifiedTitle=knownTitles[1] and #knownTitles==1 and canonical==knownTitles[1]
+ local bundled=canonical~=nil
  if #knownTitles==1 and canonical and knownTitles[1]~=canonical then
   return {state="AI name/title conflict",diagnostic=character.." / "..anime}
  end
@@ -567,7 +620,7 @@ local function onlineIdentify(f,pixels,W,H,x,y,w,h)
  end
  return {state="AI vision | "..data.certainty.." certainty",match={
   anime=anime,character=character~="" and character or nil,
-  score=data.certainty=="high" and 45 or 38,source="AI vision",provider=provider,certainty=data.certainty,reason=data.reason,timing=timing}}
+  score=verifiedTitle and 55 or (bundled and 35 or 20),source="AI vision",provider=provider,certainty=data.certainty,reason=data.reason,timing=timing,knownPair=verifiedTitle}}
 end
 local function visualMatch(f)
  local img
@@ -639,6 +692,7 @@ local function visualMatch(f)
  return {state="Pixel access denied/unavailable",diagnostic=tostring(answer):sub(1,180)}
 end
 local function queueVisual(f)
+ if confirmed[f.key] then return end
  if not f.assetId or visualCache[f.key] or visualPending[f.key] or visualQueued[f.key] or #visualQueue>=8 then return end
  visualQueued[f.key]=true;visualQueue[#visualQueue+1]=f
 end
@@ -678,7 +732,9 @@ local function progressText(f)
  return "Waiting for image"
 end
 local result=text(auto,"Waiting for a visible practice question...",0,75,446,54,17,C.white)
-text(auto,"AUTO DETECTION / ALL FOUR CLUES",0,0,446,20,13,C.muted)
+text(auto,"EASY CANDIDATES (NOT A VERIFIED ROSTER)",0,0,290,20,11,C.muted)
+local easyButton
+easyButton=button(auto,"Easy hints: ON",302,0,144,24,function() easyPriority=not easyPriority;easyButton.Text=easyPriority and "Easy hints: ON" or "Easy hints: OFF" end)
 local monitorBtn
 local panels={}
 for i=1,4 do
@@ -690,11 +746,24 @@ for i=1,4 do
  caption.TextXAlignment=Enum.TextXAlignment.Center
  caption.TextYAlignment=Enum.TextYAlignment.Top
  panels[i]={pic=pic,caption=caption,slot=slot}
+ local index=i
+ local selectCard=new("TextButton",slot,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Text="",ZIndex=5})
+ bind(selectCard.Activated,function()
+  local f=found[index];if not f then return end
+  asset.Text=f.key
+  local known=confirmed[f.key]
+  answer.Text=known and known.anime or ""
+  charField.Text=known and known.character or ""
+  refreshLibrary("Selected image "..index..". Enter only a verified answer.")
+  show("Clues")
+ end)
 end
 local extra=text(auto,"Waiting for visible clue cards.",0,303,446,43,11,C.muted)
 local green=Color3.fromRGB(115,220,155)
 local amber=Color3.fromRGB(245,201,110)
 local function candidates(f)
+ local verified=confirmed[f.key]
+ if verified then return {{anime=verified.anime,character=verified.character~="" and verified.character or nil,score=100,source="Confirmed reference",verified=true}} end
  local label=labels[f.key]
  if type(label)=="table" and label.anime then return {{anime=label.anime,character=label.character,score=35,source="Saved reference"}} end
  if type(memory[f.key])=="string" then return {{anime=memory[f.key],score=30,source="Saved reference"}} end
@@ -719,12 +788,18 @@ local function update()
     matched+=1
     local tied=list[2] and top.score==list[2].score
     panel.caption.Text=(top.character or top.anime).."\n"..(tied and "Ambiguous" or (top.character and top.anime or top.source))..(top.certainty and ("\n"..(top.provider or "AI")..": "..top.certainty..(top.timing and (" "..top.timing:match("^[^ ]+")) or "")) or "")
-    panel.caption.TextColor3=tied and amber or green
+    panel.caption.TextColor3=(top.verified and not tied) and green or amber
     -- Multiple plausible candidates can corroborate each other across cards.
+    local counted={}
     for _,m in ipairs(list) do
-     if m.score>=math.max(5,top.score-3) then
-      local v=votes[m.anime] or {anime=m.anime,score=0,clues=0}
-      v.score+=m.score;v.clues+=1;votes[m.anime]=v
+     local k=norm(m.anime)
+     if k~="" and not counted[k] and m.score>=math.max(5,top.score-3) then
+      counted[k]=true
+      local v=votes[k] or {anime=m.anime,score=0,clues=0,confirmed=0,pairs=0}
+      v.score+=m.score;v.clues+=1
+      if m.verified then v.confirmed+=1 end
+      if m.knownPair then v.pairs+=1 end
+      votes[k]=v
      end
     end
    elseif f.assetId then
@@ -734,18 +809,19 @@ local function update()
  end
  local ranked={}
  for _,v in pairs(votes) do ranked[#ranked+1]=v end
- table.sort(ranked,function(x,y) if x.clues~=y.clues then return x.clues>y.clues end;if x.score~=y.score then return x.score>y.score end;return x.anime<y.anime end)
+ table.sort(ranked,function(x,y) if x.confirmed~=y.confirmed then return x.confirmed>y.confirmed end;if x.clues~=y.clues then return x.clues>y.clues end;if x.pairs~=y.pairs then return x.pairs>y.pairs end;if x.score~=y.score then return x.score>y.score end;return x.anime<y.anime end)
  if #found==0 then
   result.Text=watching and "Waiting for a visible practice question..." or "Watcher paused."
   result.TextColor3=C.white
   extra.Text="All four clues update automatically."
  elseif ranked[1] then
   local first,second=ranked[1],ranked[2]
-  local ambiguous=second and first.clues==second.clues and math.abs(first.score-second.score)<=2
-  result.TextColor3=ambiguous and amber or green
-  result.Text=(ambiguous and "Possible: " or "Suggested: ")..first.anime..(ambiguous and (" / "..second.anime) or "")
+  local conflict=second and first.confirmed==second.confirmed and first.clues==second.clues
+  local supported=not conflict and (first.confirmed>0 or (first.clues>=2 and first.pairs>=1))
+  result.TextColor3=supported and green or amber
+  result.Text=(supported and "Supported: " or "Unverified: ")..first.anime..(conflict and (" / "..second.anime) or "")
   local alts={};for i=2,math.min(3,#ranked) do alts[#alts+1]=ranked[i].anime end
-  extra.Text=("Matched clues: %d/%d | Supporting clues: %d"):format(matched,#found,first.clues)..(#alts>0 and ("\nAlso: "..table.concat(alts," / ")) or "\nMetadata-based estimate; verify manually.")
+  extra.Text=("Support: %d/%d | Known pairs: %d | Saved: %d"):format(first.clues,#found,first.pairs,referenceCount())..(#alts>0 and ("\nOther: "..table.concat(alts," / ")) or "\nClick a portrait to confirm after checking.")
  else
   result.TextColor3=amber
   result.Text="Unknown anime | "..#found.." visible clue(s)"
@@ -888,7 +964,7 @@ connectBtn=button(settings,"Connect AI vision",0,240,216,29,function()
   local data,err=relayRequest("/health","GET")
   if not alive or generation~=relay.generation then return end
   if not data or not data.ok then relay.state="Connection failed: "..tostring(err or "invalid response");relay.token="";return end
-  if data.provider~="dual" or data.version~=11 then relay.state="Deploy V11 dual-provider Worker first";relay.token="";return end
+  if data.provider~="dual" or data.version~=12 then relay.state="Deploy V12 dual-provider Worker first";relay.token="";return end
   relay.enabled=true
   relay.state=data.gemini and "Gemini connected | Cloudflare backup" or "Gemini key missing | Cloudflare only"
   table.clear(visualCache);signature=""

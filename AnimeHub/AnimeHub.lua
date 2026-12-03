@@ -1,4 +1,4 @@
--- AnimeHub V14.8.1 EXPERIMENTAL | local post-question learning for authorized solo practice.
+-- AnimeHub V14.8.2 EXPERIMENTAL | local post-question learning for authorized solo practice.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -79,7 +79,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V14.8.1",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V14.8.2",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -1098,20 +1098,17 @@ function learningMode.diagnostic(message,remember)
 end
 function learningMode.observe(all,v,answer,isCharacters)
  -- Only the completed-question layout shown in the supplied Easy/Characters example:
- -- no visible answer input, visible MISSED marker, four large portrait cards, and a central title.
- if answer or not isCharacters then
-  learningMode.candidate="";learningMode.lastCommit=""
-  learningMode.diagnostic(answer and "Answer input still visible" or "Characters label not detected",false)
-  return
- end
+ -- The answer input can remain mounted underneath the reveal; it is not a phase indicator.
+ -- Require the completed-question marker and exclude the final results screen.
  local cards,labels={},{}
- local missed=false
+ local missed,finalResults=false,false
  for _,o in ipairs(all) do
   if o:IsA("TextLabel") or o:IsA("TextButton") then
    local x1,y1,x2,y2=visibleRect(o)
    if x1 then
     local s=trim(tostring(o.Text or ""));local w=words(s)
     if w=="missed" then missed=true end
+    if w=="final results" then finalResults=true end
     local cx,cy=(x1+x2)/2,(y1+y2)/2
     if #s>=2 and #s<=200 and norm(s)~="" and cx>=v.X*.38 and cx<=v.X*.62 and cy>=v.Y*.53 and cy<=v.Y*.84 and x2-x1>=v.X*.10 and y2-y1>=v.Y*.025 and not ({["missed"]=true,["correct"]=true,["characters"]=true,["final results"]=true,["play again"]=true,["type the anime"]=true,["points"]=true,["skip"]=true,["players"]=true,["powers"]=true,["left"]=true,["easy"]=true,["medium"]=true,["hard"]=true,["otaku"]=true})[w] and not s:match("^%d+$") then
      local canonical=exactTitle(s)
@@ -1130,9 +1127,14 @@ function learningMode.observe(all,v,answer,isCharacters)
    end
   end
  end
- if not missed then
+ if finalResults then
   learningMode.candidate="";learningMode.lastCommit=""
-  learningMode.diagnostic(("No MISSED marker | %d image candidates | %d text candidates"):format(#cards,#labels),false)
+  learningMode.diagnostic("Final results: no question collected",false)
+  return
+ end
+ if not missed or not isCharacters then
+  learningMode.candidate="";learningMode.lastCommit=""
+  learningMode.diagnostic(("Waiting for completed Characters question | MISSED: %s | Characters: %s | cards: %d | text: %d"):format(missed and "yes" or "no",isCharacters and "yes" or "no",#cards,#labels),missed)
   return
  end
  table.sort(cards,function(a,b)return a.area>b.area end)

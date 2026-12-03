@@ -1030,7 +1030,7 @@ local function update()
 end
 monitorBtn=button(auto,"Pause watcher",0,30,216,32,function()
  watching=not watching;monitorBtn.Text=watching and "Pause watcher" or "Resume watcher"
- if not watching then identifyNext=false;found={};activeAssets={};signature="";update();status.Text="AUTO | watcher paused" end
+ if not watching then identifyNext=false;found={};activeAssets={};signature="";update();status.Text="AUTO | watcher paused";if learningMode.enabled then learningMode.diagnostic("Watcher paused",false) end end
 end)
 button(auto,"Clear current matches",230,30,216,32,function()
  if reviewBusy then return end
@@ -1090,10 +1090,20 @@ function learningMode.render()
  learningMode.toggle.Text=learningMode.enabled and "Learning: ON" or "Learning: OFF"
  learningMode.info.Text=("Saved portrait IDs: %d | Series observed: %d\nQuestions observed: %d | New this session: %d\nConflicting IDs: %d | No-new streak: %d\n%s\n\n%s"):format(learningMode.count,titleCount,learningMode.rounds,learningMode.sessionNew,conflicts,learningMode.dry,learningMode.storage,learningMode.notice)
 end
+function learningMode.diagnostic(message,remember)
+ if remember then learningMode.lastDiagnostic=message end
+ if learningMode.diagLabel then
+  learningMode.diagLabel.Text="Current: "..message.."\nLast reveal check: "..(learningMode.lastDiagnostic or "none yet")
+ end
+end
 function learningMode.observe(all,v,answer,isCharacters)
  -- Only the completed-question layout shown in the supplied Easy/Characters example:
  -- no visible answer input, visible MISSED marker, four large portrait cards, and a central title.
- if answer or not isCharacters then learningMode.candidate="";learningMode.lastCommit="";return end
+ if answer or not isCharacters then
+  learningMode.candidate="";learningMode.lastCommit=""
+  learningMode.diagnostic(answer and "Answer input still visible" or "Characters label not detected",false)
+  return
+ end
  local cards,labels={},{}
  local missed=false
  for _,o in ipairs(all) do
@@ -1120,7 +1130,11 @@ function learningMode.observe(all,v,answer,isCharacters)
    end
   end
  end
- if not missed then learningMode.candidate="";learningMode.lastCommit="";return end
+ if not missed then
+  learningMode.candidate="";learningMode.lastCommit=""
+  learningMode.diagnostic(("No MISSED marker | %d image candidates | %d text candidates"):format(#cards,#labels),false)
+  return
+ end
  table.sort(cards,function(a,b)return a.area>b.area end)
  local selected={}
  for _,c in ipairs(cards) do
@@ -1128,23 +1142,23 @@ function learningMode.observe(all,v,answer,isCharacters)
   for _,p in ipairs(selected) do if p.key==c.key or math.abs(p.x-c.x)<v.X*.085 then overlap=true;break end end
   if not overlap then selected[#selected+1]=c end
  end
- if #selected~=4 then learningMode.candidate="";learningMode.notice="Reveal seen; waiting for exactly four distinct readable portrait IDs.";learningMode.render();return end
+ if #selected~=4 then learningMode.candidate="";learningMode.notice="Reveal seen; waiting for exactly four distinct readable portrait IDs.";learningMode.diagnostic(("Reveal: %d distinct cards; expected 4 | %d text candidates"):format(#selected,#labels),true);learningMode.render();return end
  table.sort(selected,function(a,b)return a.x<b.x end)
- if selected[1].x>v.X*.32 or selected[4].x<v.X*.68 then learningMode.candidate="";return end
- for i=2,4 do if selected[i].x-selected[i-1].x<v.X*.12 then learningMode.candidate="";return end end
+ if selected[1].x>v.X*.32 or selected[4].x<v.X*.68 then learningMode.candidate="";learningMode.diagnostic("Reveal: card positions outside expected layout",true);return end
+ for i=2,4 do if selected[i].x-selected[i-1].x<v.X*.12 then learningMode.candidate="";learningMode.diagnostic("Reveal: card positions too close together",true);return end end
  table.sort(labels,function(a,b)return a.score>b.score end)
  local best=labels[1]
- if not best then learningMode.candidate="";learningMode.notice="Four cards found, but no readable revealed title.";learningMode.render();return end
+ if not best then learningMode.candidate="";learningMode.notice="Four cards found, but no readable revealed title.";learningMode.diagnostic("Reveal: 4 cards; no title candidates",true);learningMode.render();return end
  -- Ambiguous unrelated title-like labels are rejected instead of being guessed.
  for i=2,#labels do
   if labels[i].normalized~=best.normalized and (best.score<3 or best.score-labels[i].score<.2) then
-   learningMode.candidate="";learningMode.notice="Ambiguous reveal text; observation skipped.";learningMode.render();return
+   learningMode.candidate="";learningMode.notice="Ambiguous reveal text; observation skipped.";learningMode.diagnostic("Reveal: multiple possible title labels",true);learningMode.render();return
   end
  end
  local keys={};for _,c in ipairs(selected) do keys[#keys+1]=c.key end
  local sig=table.concat(keys,"|").."|"..best.normalized
  local now=os.clock()
- if sig~=learningMode.candidate then learningMode.candidate=sig;learningMode.stableAt=now;return end
+ if sig~=learningMode.candidate then learningMode.candidate=sig;learningMode.stableAt=now;learningMode.diagnostic("Reveal: 4 cards and title; awaiting stable observation",true);return end
  if now-learningMode.stableAt<.35 or (sig==learningMode.lastCommit and now-learningMode.lastCommitAt<120) then return end
  learningMode.lastCommit=sig;learningMode.lastCommitAt=now
  local added,conflicted=0,0
@@ -1162,7 +1176,7 @@ function learningMode.observe(all,v,answer,isCharacters)
  learningMode.dry=added==0 and learningMode.dry+1 or 0
  learningMode.notice=("Observed: %s | +%d new | %d new conflicts\nManual Play Again after the game ends."):format(best.title,added,conflicted)
  if learningMode.count>=20000 then learningMode.enabled=false;learningMode.notice=learningMode.notice.."\nCapacity reached; learning paused." end
- learningMode.save();learningMode.render()
+ learningMode.save();learningMode.render();learningMode.diagnostic(("Accepted reveal: %d new portrait IDs"):format(added),true)
 end
 learningMode.load()
 text(pages.Learning,"Authorized solo practice only. Collects visible post-question reveals into a separate local database. No automatic answers or replay.",0,0,446,72,12,C.muted)
@@ -1171,13 +1185,15 @@ learningMode.toggle=button(pages.Learning,"Learning: OFF",0,78,216,32,function()
  learningMode.enabled=not learningMode.enabled
  learningMode.candidate="";learningMode.lastCommit=""
  if learningMode.enabled then
+  watching=true;monitorBtn.Text="Pause watcher";learningMode.lastDiagnostic=nil;learningMode.diagnostic("Watcher running; awaiting completed question",false)
   autoMode.enabled=false;identifyNext=false;found={};activeAssets={};signature="";jointReview=nil
   learningMode.notice="Watching for completed Characters questions with a MISSED marker. Start a permitted Solo Game manually."
  else learningMode.notice="Learning paused. Existing recognition remains off until you enable it." end
  learningMode.render()
 end)
 button(pages.Learning,"Save database",230,78,216,32,function() learningMode.save();learningMode.render() end)
-learningMode.info=results(pages.Learning,120,220)
+learningMode.info=results(pages.Learning,120,166)
+learningMode.diagLabel=text(pages.Learning,"Current: Learning off",0,288,446,60,11,C.muted)
 learningMode.render()
 
 local function scan()
@@ -1273,7 +1289,7 @@ task.spawn(function()
  while alive do
   if watching then
    local ok,err=pcall(scan)
-   if not ok then status.Text="Watcher: "..tostring(err):sub(1,105) end
+   if not ok then status.Text="Watcher: "..tostring(err):sub(1,105);if learningMode.enabled then learningMode.diagnostic("Watcher error: "..tostring(err):sub(1,100),true) end end
   end
   task.wait(.40)
  end

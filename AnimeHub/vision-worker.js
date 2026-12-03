@@ -43,9 +43,10 @@ const translations=new Map();
 async function timedFetch(url,options={},ms=10000){
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),ms);
  try{
-  const res=await fetch(url,{...options,signal:controller.signal,redirect:"error"});
+  const res=await fetch(url,{...options,signal:controller.signal,redirect:"manual"});
+  if(res.status>=300&&res.status<400)return {ok:false,status:res.status,data:null,redirect:true};
   // Read body before clearing deadline.
-  let data=null;try{data=await res.json();}catch{}
+  let data=null;try{data=await res.json();}catch(e){if(e?.name==="AbortError"||controller.signal.aborted)throw e;}
   return {ok:res.ok,status:res.status,data};
  }finally{clearTimeout(timer);}
 }
@@ -96,6 +97,7 @@ async function recognize(image,model){
   const code=Number(r.data?.code);
   if(r.status===429||[17728,17731,17702].includes(code)||r.status===503)traceUntil=Date.now()+60000;
   stage="AnimeTrace response";
+  if(r.redirect)return fail("HTTP "+r.status+" redirect; documented API endpoint did not respond directly");
   if(!r.ok)return fail("HTTP "+r.status+(traceErrors[code]?" / "+traceErrors[code]:""));
   if(!r.data)return fail("Non-JSON response (HTTP "+r.status+")");
   const parsed=parseTrace(r.data);
@@ -148,6 +150,14 @@ export default {
   if(!env.ANIMEHUB_TOKEN||env.ANIMEHUB_TOKEN.length<24)return json({error:"ANIMEHUB_TOKEN secret not configured"},503);
   if(!equal(req.headers.get("Authorization"),"Bearer "+env.ANIMEHUB_TOKEN))return json({error:"Unauthorized"},401);
   if(path==="/health"&&req.method==="GET")return json({ok:true,provider:"animetrace",version:14,revision:1,gemini:!!env.GEMINI_API_KEY,model:GEMINI});
+  if(path==="/diagnostics"&&req.method==="GET"){
+   const started=Date.now();
+   try{
+    const result=await timedFetch(TRACE+"/v1/model/list",{},4000);
+    const count=Array.isArray(result.data?.data)?result.data.data.filter(m=>m?.enabled===true).length:0;
+    return json({ok:result.ok&&count>0,http:result.status,code:result.data?.code??null,enabledModels:count,ms:Date.now()-started,redirect:!!result.redirect,geminiConfigured:!!env.GEMINI_API_KEY});
+   }catch(e){return json({ok:false,stage:"Model list network",error:String(e?.message||"Request failed").replace(/https?:\/\/\S+/g,"[URL]").slice(0,120),ms:Date.now()-started,geminiConfigured:!!env.GEMINI_API_KEY});}
+  }
   if(!["/recognize","/translate"].includes(path)||req.method!=="POST")return json({error:"Not found"},404);
   if(Date.now()-windowStart>=60000){windowStart=Date.now();traceCount=0;textCount=0;}
   try{

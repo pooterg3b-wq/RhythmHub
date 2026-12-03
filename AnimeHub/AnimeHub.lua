@@ -1,4 +1,4 @@
--- AnimeHub V15.2 EXPERIMENTAL | local post-question learning for authorized solo practice.
+-- AnimeHub V15.3 EXPERIMENTAL | local post-question learning for authorized solo practice.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -30,10 +30,57 @@ local confirmed=type(env.AnimeHubConfirmedV12)=="table" and env.AnimeHubConfirme
 env.AnimeHubConfirmedV12=confirmed
 local referenceFile="AnimeHub_Confirmed_V12.json"
 local function validKey(k) return type(k)=="string" and #k<=100 and (k:match("^%d+$") or k:match("^%d+:[%d%.%-]+,[%d%.%-]+,[%d%.%-]+,[%d%.%-]+$"))~=nil end
+-- Local crash-resistant snapshots. Existing filenames and schema versions remain unchanged.
+local storage={state={},lastAt=nil}
+function storage.inspect(file,validate)
+ local ok,raw=pcall(readfile,file)
+ if not ok then
+  if type(isfile)=="function" then local checked,exists=pcall(isfile,file);if checked and not exists then return nil,"missing" end end
+  return nil,"unreadable"
+ end
+ local decoded,data=pcall(function() return Http:JSONDecode(raw) end)
+ if type(raw)~="string" or not decoded or type(data)~="table" or not validate(data,raw) then return nil,"invalid" end
+ return raw,"valid"
+end
+function storage.load(file,validate)
+ if type(readfile)~="function" then return nil,"unavailable" end
+ local main,ms=storage.inspect(file,validate)
+ local backup,bs=storage.inspect(file..".bak",validate)
+ if main then storage.state[file]="Main loaded";return main,"main" end
+ if backup then storage.state[file]="Backup recovered";return backup,"backup" end
+ -- Without isfile, a failed read cannot distinguish absence from an I/O failure.
+ if ms=="missing" and bs=="missing" then return nil,"missing" end
+ storage.state[file]="Unreadable files preserved";return nil,"blocked"
+end
+function storage.write(file,raw,validate)
+ assert(type(readfile)=="function" and type(writefile)=="function","File storage unavailable")
+ local data=Http:JSONDecode(raw);assert(validate(data,raw),"Snapshot validation failed")
+ local main,ms=storage.inspect(file,validate)
+ local backup,bs=storage.inspect(file..".bak",validate)
+ assert(main or backup or (ms=="missing" and bs=="missing"),"Existing unreadable files preserved")
+ local function put(path,value)
+  writefile(path,value);assert(readfile(path)==value,"Snapshot readback mismatch")
+ end
+ -- Before changing the primary, establish a verified copy of its previous contents.
+ if main and backup~=main then put(file..".bak",main);backup=main end
+ if main~=raw then put(file,raw) end
+ -- The verified primary is now safe while the second copy is refreshed.
+ if backup~=raw then put(file..".bak",raw) end
+ storage.state[file]="Both copies verified";storage.lastAt=os.time()
+end
+function storage.confirmed(d,raw)
+ if #raw>1000000 then return false end
+ local n=0
+ for k,v in pairs(d) do
+  n+=1
+  if n>3000 or not validKey(k) or type(v)~="table" or type(v.anime)~="string" or #v.anime<1 or #v.anime>200 or type(v.character)~="string" or #v.character>160 then return false end
+ end
+ return true
+end
 local function loadConfirmed()
  if type(readfile)~="function" then return end
- local ok,raw=pcall(readfile,referenceFile)
- if not ok or type(raw)~="string" or #raw>1000000 then return end
+ local raw=storage.load(referenceFile,storage.confirmed)
+ if not raw then return end
  local valid,data=pcall(function()return Http:JSONDecode(raw)end)
  if not valid or type(data)~="table" then return end
  local n=0
@@ -46,7 +93,7 @@ end
 loadConfirmed()
 local function saveConfirmed()
  if type(writefile)~="function" then return "Session only (file storage unavailable)" end
- local ok=pcall(function()writefile(referenceFile,Http:JSONEncode(confirmed))end)
+ local ok=pcall(function()storage.write(referenceFile,Http:JSONEncode(confirmed),storage.confirmed)end)
  return ok and "Saved locally" or "Session only (file save failed)"
 end
 local function referenceCount() local n=0;for _ in pairs(confirmed) do n+=1 end;return n end
@@ -79,7 +126,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V15.2",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V15.3",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -543,12 +590,19 @@ bind(parent.DescendantRemoving,function(o)
  if learningMode.perfRelevant(o) and not o:IsDescendantOf(gui) then learningMode.perf.dirty=true end
 end)
 learningMode.index={counts={easy=52,medium=20,hard=4,otaku=0},file="AnimeHub_IndexProgress_V151.json",source="Initial counts supplied by player",candidate="",stableAt=0,writable=true}
+function storage.index(d,raw)
+ if #raw>16000 or d.version~=1 or type(d.counts)~="table" then return false end
+ for t,max in pairs(learningMode.tierTargets) do
+  local n=d.counts[t];if type(n)~="number" or n<0 or n>max or n%1~=0 then return false end
+ end
+ return true
+end
 function learningMode.indexLoad()
  local p=learningMode.index
  if type(readfile)~="function" or type(writefile)~="function" then p.writable=false;p.source=p.source.." (session only)";return end
- local ok,raw=pcall(readfile,p.file)
- if not ok then
-  if type(isfile)=="function" then local checked,exists=pcall(isfile,p.file);if not checked or exists then p.writable=false;p.source=p.source.." (existing file unreadable)" end end
+ local raw,source=storage.load(p.file,storage.index)
+ if not raw then
+  if source~="missing" then p.writable=false;p.source=p.source.." (existing files unreadable)" end
   return
  end
  if type(raw)~="string" or #raw>16000 then p.writable=false;return end
@@ -558,14 +612,14 @@ function learningMode.indexLoad()
   local n=data.counts[t]
   if type(n)~="number" or n<0 or n>max or n%1~=0 then p.writable=false;return end
  end
- p.counts=data.counts;p.source="Last saved game Index snapshot"
+ p.counts=data.counts;p.source=source=="backup" and "Recovered game Index backup" or "Last saved game Index snapshot"
 end
 function learningMode.indexSave()
  local p=learningMode.index
  if not p.writable then return false end
  local ok=pcall(function()
   local raw=Http:JSONEncode({version=1,counts=p.counts})
-  writefile(p.file,raw);assert(readfile(p.file)==raw,"Index readback mismatch")
+  storage.write(p.file,raw,storage.index)
  end)
  return ok
 end
@@ -674,10 +728,15 @@ local translationFile="AnimeHub_English_V14.json"
 local translations={}
 local function pairKey(p) return p.anime.."\t"..p.character end
 local function validPair(p) return type(p)=="table" and type(p.anime)=="string" and #p.anime>0 and #p.anime<=600 and type(p.character)=="string" and #p.character>0 and #p.character<=480 end
+function storage.translations(d,raw)
+ if #raw>1000000 or #d>1500 then return false end
+ for k,p in pairs(d) do if type(k)~="number" or k%1~=0 or k<1 or k>#d or not validPair(p) or not validPair(p.source) then return false end end
+ return true
+end
 do
  if type(readfile)=="function" then
-  local ok,raw=pcall(readfile,translationFile)
-  if ok and type(raw)=="string" and #raw<=1000000 then
+  local raw=storage.load(translationFile,storage.translations)
+  if raw then
    local decoded,list=pcall(function()return Http:JSONDecode(raw)end)
    if decoded and type(list)=="table" then
     for i,p in ipairs(list) do
@@ -689,11 +748,11 @@ do
  end
 end
 local function persistTranslations()
- if type(writefile)~="function" then return end
- pcall(function()
+ if type(writefile)~="function" then return false end
+ return pcall(function()
   local list={}
   for _,p in pairs(translations) do if #list>=1500 then break end;list[#list+1]=p end
-  writefile(translationFile,Http:JSONEncode(list))
+  storage.write(translationFile,Http:JSONEncode(list),storage.translations)
  end)
 end
 -- Exact title translations, independent of recognition.
@@ -758,10 +817,20 @@ local function restoreMatch(k,v)
   recent[k]={raw=list,uncertain=e.uncertain,at=tonumber(v.at) or 0}
  end
 end
+function storage.recognition(d,raw)
+ if #raw>1000000 then return false end
+ local n=0
+ for k,v in pairs(d) do
+  n+=1
+  if n>250 or not validKey(k) or type(v)~="table" or type(v.raw)~="table" or #v.raw<1 or #v.raw>3 then return false end
+  for _,p in ipairs(v.raw) do if not validPair(p) then return false end end
+ end
+ return true
+end
 do
  if type(readfile)=="function" then
-  local ok,raw=pcall(readfile,recognitionFile)
-  if ok and type(raw)=="string" and #raw<=1000000 then
+  local raw=storage.load(recognitionFile,storage.recognition)
+  if raw then
    local decoded,data=pcall(function()return Http:JSONDecode(raw)end)
    if decoded and type(data)=="table" then
     local n=0
@@ -771,14 +840,14 @@ do
  end
 end
 local function persistRecent()
- if type(writefile)~="function" then return end
- pcall(function()
+ if type(writefile)~="function" then return false end
+ return pcall(function()
   local keys={}
   for k,v in pairs(recent) do keys[#keys+1]=k end
   table.sort(keys,function(a,b) return recent[a].at>recent[b].at end)
   local out={}
   for i=1,math.min(250,#keys) do out[keys[i]]=recent[keys[i]] end
-  writefile(recognitionFile,Http:JSONEncode(out))
+  storage.write(recognitionFile,Http:JSONEncode(out),storage.recognition)
   for i=251,#keys do recent[keys[i]]=nil end
  end)
 end
@@ -1167,14 +1236,20 @@ end)
 learningMode.autoToggle=button(auto,"Learning: ON",230,30,216,32,function() learningMode.toggleAction() end)
 -- Experimental read-only observer. Never submits answers, clicks reward buttons, or queries a provider.
 -- Observations stay separate from the manually confirmed reference cache.
+function storage.learned(d,raw)
+ if #raw>8000000 or d.version~=1 or type(d.entries)~="table" then return false end
+ local n=0
+ for k,e in pairs(d.entries) do
+  n+=1
+  if n>20000 or not validKey(k) or type(e)~="table" or type(e.anime)~="string" or #e.anime<1 or #e.anime>200 then return false end
+ end
+ return true
+end
 function learningMode.load()
  if type(readfile)~="function" or type(writefile)~="function" then learningMode.canWrite=false;learningMode.storage="Session only: local file I/O unavailable";return end
- local ok,raw=pcall(readfile,learningMode.file)
- if not ok then
-  if type(isfile)=="function" then
-   local checked,exists=pcall(isfile,learningMode.file)
-   if not checked or exists then learningMode.canWrite=false;learningMode.storage="Existing database unreadable; not overwritten";return end
-  end
+ local raw,source=storage.load(learningMode.file,storage.learned)
+ if not raw then
+  if source~="missing" then learningMode.canWrite=false;learningMode.storage="Existing database unreadable; not overwritten";return end
   learningMode.storage="New local database";return
  end
  if type(raw)~="string" or #raw>8000000 then learningMode.canWrite=false;learningMode.storage="Database too large or unreadable; not overwritten";return end
@@ -1196,17 +1271,18 @@ function learningMode.load()
   learningMode.count+=1
  end
  learningMode.rounds=math.max(0,math.floor(tonumber(data.rounds) or 0))
- learningMode.storage="Loaded locally"
+ learningMode.storage=source=="backup" and "Recovered local backup" or "Loaded locally"
+ learningMode.dry=math.max(0,math.floor(tonumber(data.dry) or 0))
 end
 function learningMode.save()
  if not learningMode.canWrite then return end
  local ok=pcall(function()
-  local raw=Http:JSONEncode({version=1,rounds=learningMode.rounds,entries=learningMode.entries})
+  local raw=Http:JSONEncode({version=1,rounds=learningMode.rounds,dry=learningMode.dry,entries=learningMode.entries})
   assert(#raw<=8000000,"Database exceeds safe size")
-  writefile(learningMode.file,raw)
-  assert(readfile(learningMode.file)==raw,"Readback mismatch")
+  storage.write(learningMode.file,raw,storage.learned)
  end)
- learningMode.storage=ok and "Saved locally" or "Save failed; current observations are in memory"
+ learningMode.storage=ok and "Saved locally" or "Save failed; check local files before continuing"
+ return ok
 end
 function learningMode.render()
  if not learningMode.info then return end
@@ -1402,7 +1478,7 @@ function learningMode.checkReplay(all,finalResults)
 end
 text(pages.Learning,"Continuous learning works with recognition. Only revealed answers are saved.",0,0,446,52,12,C.muted)
 learningMode.toggle=button(pages.Learning,"Learning: ON",0,54,216,30,learningMode.toggleAction)
-button(pages.Learning,"Save database",230,54,216,30,function() learningMode.save();learningMode.render() end)
+button(pages.Learning,"Save all now",230,54,216,30,function() if storage.checkpoint then storage.checkpoint() else learningMode.save();learningMode.render() end end)
 learningMode.info=results(pages.Learning,90,150)
 learningMode.diagLabel=text(pages.Learning,"Current: Awaiting reveal",0,242,446,42,11,C.muted)
 learningMode.replayButton=button(pages.Learning,"Arm one replay",0,286,216,28,learningMode.replayAction)
@@ -1744,8 +1820,51 @@ bind(UIS.InputBegan,function(i)
  if i.KeyCode==key then open(not frame.Visible)
  elseif i.KeyCode==Enum.KeyCode.F6 then compareVisible(false) end
 end)
-gui.Destroying:Connect(function() alive=false;for _,v in ipairs(con) do v:Disconnect() end;table.clear(con) end)
+-- Only benign UI preferences are persisted. Replay arming and AI permission are never restored.
+storage.settingsFile="AnimeHub_Settings_V153.json"
+function storage.settings(d,raw)
+ return #raw<=16000 and d.version==1 and type(d.key)=="string" and type(d.learning)=="boolean" and type(d.watching)=="boolean" and type(d.visible)=="boolean" and type(d.tab)=="string" and type(d.x)=="number" and type(d.y)=="number" and math.abs(d.x)<=100000 and math.abs(d.y)<=100000
+end
+function storage.preferences()
+ local selected="Auto"
+ for n,p in pairs(pages) do if p.Visible then selected=n;break end end
+ local p=frame.AbsolutePosition-gui.AbsolutePosition
+ return Http:JSONEncode({version=1,key=key.Name,learning=learningMode.enabled,watching=watching,visible=frame.Visible,tab=selected,x=p.X,y=p.Y})
+end
+function storage.restorePreferences()
+ local raw=storage.load(storage.settingsFile,storage.settings)
+ if not raw then return end
+ local d=Http:JSONDecode(raw)
+ local ok,k=pcall(function()return Enum.KeyCode[d.key]end)
+ if ok and k and k~=Enum.KeyCode.Unknown and k~=Enum.KeyCode.Escape then key=k;keyBtn.Text="Menu key: "..key.Name end
+ watching=d.watching;monitorBtn.Text=watching and "Pause watcher" or "Resume watcher"
+ learningMode.enabled=d.learning and learningMode.canWrite
+ if pages[d.tab] then show(d.tab) end
+ clamp(d.x,d.y);open(d.visible);learningMode.render()
+end
+storage.label=text(pages.Learning,"Auto-save: checking local storage",0,332,446,16,10,C.muted)
+function storage.checkpoint()
+ if storage.busy then return end
+ storage.busy=true
+ local ok,err=pcall(function()
+  local learned=learningMode.save()
+  local index=learningMode.indexSave()
+  local refs=saveConfirmed()=="Saved locally"
+  local recentOK=persistRecent()
+  local translationsOK=persistTranslations()
+  local prefs=pcall(function()storage.write(storage.settingsFile,storage.preferences(),storage.settings)end)
+  assert(learned and index and refs and recentOK and translationsOK and prefs,"One or more files not verified")
+ end)
+ storage.busy=false
+ storage.label.Text=ok and ("Auto-save verified | "..os.date("%H:%M:%S")) or "Auto-save incomplete | check local files"
+ storage.label.TextColor3=ok and Color3.fromRGB(115,210,145) or Color3.fromRGB(240,170,90)
+ learningMode.render()
+end
+gui.Destroying:Connect(function() if alive then pcall(storage.checkpoint) end;alive=false;for _,v in ipairs(con) do v:Disconnect() end;table.clear(con) end)
 search();advance();show("Auto")
+storage.restorePreferences()
+storage.checkpoint()
+task.spawn(function() while alive do task.wait(30);if alive then storage.checkpoint() end end end)
 status.Text=#db.." titles | "..characterCount.." name entries | automatic watcher"
 if connection.saved then
  task.defer(function()

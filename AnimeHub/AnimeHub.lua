@@ -1,4 +1,4 @@
--- AnimeHub V12.1 | Cloudflare vision | reference and authorized practice clue watcher.
+-- AnimeHub V13 | Cloudflare vision | reference and authorized practice clue watcher.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -79,7 +79,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V12.1",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V13",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -211,15 +211,6 @@ env.AnimeHubLabelsV2=labels
 local auto=pages.Auto
 local watching=true
 local found={}
-local easyPriority=true
-local commonTitles={"Naruto","Naruto Shippuden","One Piece","Dragon Ball Z","Bleach","Hunter x Hunter","Death Note","Attack on Titan","Demon Slayer","Jujutsu Kaisen","My Hero Academia","One Punch Man","Chainsaw Man","Tokyo Ghoul","Black Clover","Fairy Tail","Fullmetal Alchemist: Brotherhood","Sword Art Online","JoJo's Bizarre Adventure","Spy x Family","Solo Leveling","Blue Lock","Haikyu!!","Kuroko's Basketball","Beastars","Pokémon","The Disastrous Life of Saiki K.","Komi Can't Communicate","Mob Psycho 100","Dr. Stone","Assassination Classroom","The Promised Neverland","Bungo Stray Dogs","Tokyo Revengers","The Seven Deadly Sins","Fire Force","Soul Eater","Cyberpunk: Edgerunners"}
-local function titleHints()
- local list,seen={},{}
- local function add(a) if type(a)=="string" and #a<=200 and not seen[a:lower()] and #list<45 then seen[a:lower()]=true;list[#list+1]=a end end
- for _,v in pairs(confirmed) do add(v.anime) end
- if easyPriority then for _,v in ipairs(commonTitles) do add(v) end end
- return list
-end
 local signature=""
 local cache={}
 local pending={}
@@ -519,6 +510,9 @@ for _,ref in ipairs(refs) do
 end
 local visualCache,visualPending,visualQueue,visualQueued={},{},{},{}
 local visualProgress={}
+local portraitPayloads={}
+local jointReview=nil
+local reviewBusy=false
 local function stage(f,msg) local p=visualProgress[f.key];if p then p.message=msg end end
 -- Private session configuration. No credentials are written to GitHub or disk.
 local relay={url="",token="",enabled=false,generation=0,used=0,limit=100,state="AI relay not configured"}
@@ -571,7 +565,7 @@ local function onlineIdentify(f,pixels,W,H,x,y,w,h)
  local generation=relay.generation
  stage(f,"Encoding image")
  local payload=encodeRGB(pixels,W,H,x,y,w,h)
- payload.hints=titleHints()
+ portraitPayloads[f.key]=payload
  if not alive or not relay.enabled or generation~=relay.generation or not activeAssets[f.assetId] then return {state="AI request cancelled"} end
  relay.used+=1
  stage(f,"Waiting for vision AI")
@@ -616,11 +610,13 @@ local function onlineIdentify(f,pixels,W,H,x,y,w,h)
   return {state="AI name/title conflict",diagnostic=character.." / "..anime}
  end
  if anime=="" or (data.certainty~="high" and data.certainty~="medium") then
-  return {state="AI uncertain ("..timing..")",diagnostic=tostring(data.reason or ""):sub(1,100)}
+  local alt={}
+  if type(data.alternatives)=="table" then for _,a in ipairs(data.alternatives) do if type(a)=="table" and type(a.anime)=="string" and a.anime~="" and #alt<2 then alt[#alt+1]=a.anime end end end
+  return {state="AI uncertain ("..timing..")",diagnostic=tostring(data.reason or ""):sub(1,140),alternatives=alt}
  end
  return {state="AI vision | "..data.certainty.." certainty",match={
   anime=anime,character=character~="" and character or nil,
-  score=verifiedTitle and 55 or (bundled and 35 or 20),source="AI vision",provider=provider,certainty=data.certainty,reason=data.reason,timing=timing,knownPair=verifiedTitle}}
+  score=verifiedTitle and 55 or (bundled and 35 or 20),source="AI vision",provider=provider,certainty=data.certainty,reason=data.reason,alternatives=data.alternatives,agreement=data.agreement,timing=timing,knownPair=verifiedTitle}}
 end
 local function visualMatch(f)
  local img
@@ -731,10 +727,73 @@ local function progressText(f)
  if visualQueued[f.key] then return "Queued for image processing" end
  return "Waiting for image"
 end
+-- Independent, user-requested joint review for a visible practice image set.
+-- Reuse only current readable pixels; never inspect hidden cards or auto-submit.
+local function captureReviewImage(f)
+ if portraitPayloads[f.key] then return portraitPayloads[f.key] end
+ local img
+ local ok,payload=pcall(function()
+  img=AssetService:CreateEditableImageAsync(Content.fromUri("rbxassetid://"..f.assetId))
+  if not img then return nil end
+  local sz=img.Size
+  local W,H=math.floor(sz.X),math.floor(sz.Y)
+  if W<16 or H<16 or W*H>1048576 then return nil end
+  local pixels=img:ReadPixelsBuffer(Vector2.zero,sz)
+  local x,y,w,h=0,0,W,H
+  if f.size.X>0 and f.size.Y>0 then
+   x=math.clamp(f.offset.X,0,W-1);y=math.clamp(f.offset.Y,0,H-1)
+   w=math.min(f.size.X,W-x);h=math.min(f.size.Y,H-y)
+  end
+  if w<16 or h<16 then return nil end
+  return encodeRGB(pixels,W,H,x,y,w,h)
+ end)
+ if img then pcall(function()img:Destroy()end) end
+ return ok and payload or nil
+end
+local function compareVisible()
+ if reviewBusy then return end
+ if not relay.enabled or not watching or #found<2 or relay.used>=relay.limit then
+  jointReview={signature=signature,message="Review needs AI connected, 2+ visible cards and remaining quota."}
+  return
+ end
+ if jointReview and jointReview.signature==signature and jointReview.completed then return end
+ local snapshot=table.clone(found)
+ local group=signature
+ local generation=relay.generation
+ reviewBusy=true
+ jointReview={signature=group,message="Preparing joint portrait review..."}
+ task.spawn(function()
+  local ok,err=pcall(function()
+   local images={}
+   for _,f in ipairs(snapshot) do
+    if not alive or not relay.enabled or not watching or signature~=group or generation~=relay.generation then return end
+    if f.assetId then local p=captureReviewImage(f);if p then images[#images+1]=p end end
+   end
+   if not alive or not relay.enabled or not watching or signature~=group or generation~=relay.generation then return end
+   if #images<2 then jointReview={signature=group,message="Fewer than two readable portraits."};return end
+   if relay.used>=relay.limit then jointReview={signature=group,message="Session AI request limit reached."};return end
+   relay.used+=1
+   jointReview={signature=group,message="Gemini comparing "..#images.." portraits..."}
+   local data,problem=relayRequest("/compare","POST",{images=images})
+   if not alive or not relay.enabled or not watching or signature~=group or generation~=relay.generation then return end
+   if not data then jointReview={signature=group,message="Joint review: "..tostring(problem)};return end
+   local anime=type(data.anime)=="string" and trim(data.anime) or ""
+   local evidence=type(data.evidence)=="string" and data.evidence or ""
+   local alt={}
+   if type(data.alternatives)=="table" then for _,a in ipairs(data.alternatives) do if type(a)=="table" and type(a.anime)=="string" and a.anime~="" and #alt<2 then alt[#alt+1]=a.anime end end end
+   local plausible=anime~="" and (data.certainty=="high" or data.certainty=="medium")
+   local canonical=exactTitle(anime);if canonical then anime=canonical.title end
+   jointReview={signature=group,completed=true,anime=plausible and anime or nil,
+    message=plausible and evidence or ("No shared series: "..(evidence~="" and evidence or "uncertain")),
+    alternatives=table.concat(alt," / "),names=type(data.character)=="string" and data.character or ""}
+  end)
+  if not ok and signature==group then jointReview={signature=group,message="Review failed: "..tostring(err):sub(1,90)} end
+  reviewBusy=false
+ end)
+end
 local result=text(auto,"Waiting for a visible practice question...",0,75,446,54,17,C.white)
-text(auto,"EASY CANDIDATES (NOT A VERIFIED ROSTER)",0,0,290,20,11,C.muted)
-local easyButton
-easyButton=button(auto,"Easy hints: ON",302,0,144,24,function() easyPriority=not easyPriority;easyButton.Text=easyPriority and "Easy hints: ON" or "Easy hints: OFF" end)
+text(auto,"VISUAL EVIDENCE / NO TITLE HINTS",0,0,290,20,11,C.muted)
+button(auto,"Compare cards",302,0,144,24,compareVisible)
 local monitorBtn
 local panels={}
 for i=1,4 do
@@ -754,7 +813,16 @@ for i=1,4 do
   local known=confirmed[f.key]
   answer.Text=known and known.anime or ""
   charField.Text=known and known.character or ""
-  refreshLibrary("Selected image "..index..". Enter only a verified answer.")
+  local v=visualCache[f.key]
+  local m=v and v.match
+  local detail=""
+  if m and m.reason then detail="\nAI evidence: "..tostring(m.reason):sub(1,300) end
+  if m and type(m.alternatives)=="table" then
+   local alt={}
+   for _,a in ipairs(m.alternatives) do if type(a)=="table" and type(a.anime)=="string" and #alt<2 then alt[#alt+1]=tostring(a.character or "").." / "..a.anime end end
+   if #alt>0 then detail=detail.."\nLookalikes: "..table.concat(alt,"; ") end
+  elseif v and v.diagnostic then detail="\n"..v.diagnostic end
+  refreshLibrary("Selected image "..index..". Enter only a verified answer."..detail)
   show("Clues")
  end)
 end
@@ -827,6 +895,15 @@ local function update()
   result.Text="Unknown anime | "..#found.." visible clue(s)"
   extra.Text="No reliable match | "..relay.state.."\nQueued: "..#visualQueue.." | Processing: "..(function() local n=0;for _ in pairs(visualPending) do n+=1 end;return n end)()
  end
+ if jointReview and jointReview.signature==signature and #found>=2 then
+  local j=jointReview
+  if j.anime and not (ranked[1] and ranked[1].confirmed>0) then
+   result.Text="Joint estimate: "..j.anime
+   result.TextColor3=amber
+  end
+  extra.Text=(j.anime and j.anime..": " or "")..tostring(j.message):sub(1,180)
+  if j.alternatives and j.alternatives~="" then extra.Text=extra.Text.."\nAlternatives: "..j.alternatives end
+ end
 end
 monitorBtn=button(auto,"Pause watcher",0,30,216,32,function()
  watching=not watching;monitorBtn.Text=watching and "Pause watcher" or "Resume watcher"
@@ -835,6 +912,7 @@ end)
 button(auto,"Retry unknowns",230,30,216,32,function()
  for k,e in pairs(cache) do if not e.ok then cache[k]=nil end end
  for k,e in pairs(visualCache) do if not e.match then visualCache[k]=nil end end
+ jointReview=nil
  signature=""
 end)
 local function scan()
@@ -886,6 +964,7 @@ local function scan()
  table.sort(unique,function(a,b) if a.x~=b.x then return a.x<b.x end;return a.key<b.key end)
  local keys={};activeAssets={}
  for _,f in ipairs(unique) do keys[#keys+1]=f.key;if f.assetId then activeAssets[f.assetId]=true end end
+ for k in pairs(portraitPayloads) do if not seen[k] then portraitPayloads[k]=nil end end
  local sig=table.concat(keys,"|")
  if sig~=signature then
   signature=sig
@@ -964,7 +1043,7 @@ connectBtn=button(settings,"Connect AI vision",0,240,216,29,function()
   local data,err=relayRequest("/health","GET")
   if not alive or generation~=relay.generation then return end
   if not data or not data.ok then relay.state="Connection failed: "..tostring(err or "invalid response");relay.token="";return end
-  if data.provider~="dual" or data.version~=12 then relay.state="Deploy V12 dual-provider Worker first";relay.token="";return end
+  if data.provider~="dual" or data.version~=13 then relay.state="Deploy V13 dual-provider Worker first";relay.token="";return end
   relay.enabled=true
   relay.state=data.gemini and "Gemini connected | Cloudflare backup" or "Gemini key missing | Cloudflare only"
   table.clear(visualCache);signature=""

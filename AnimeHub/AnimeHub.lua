@@ -1,4 +1,4 @@
--- AnimeHub V14.3 | Cloudflare vision | reference and authorized practice clue watcher.
+-- AnimeHub V14.4 | Cloudflare vision | reference and authorized practice clue watcher.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -79,7 +79,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V14.3",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V14.4",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -514,7 +514,16 @@ local portraitPayloads={}
 local jointReview=nil
 local reviewBusy=false
 local identifyNext=false
-local autoMode={allowed=false,trialAllowed=false,trialUsed=0,trialLimit=8,enabled=false,seen={},stableAt=0,button=nil}
+local autoMode={allowed=false,enabled=false,seen={},stableAt=0,button=nil,sentAt={}}
+local function availablePortraitSlots()
+ local now=os.clock()
+ while autoMode.sentAt[1] and now-autoMode.sentAt[1]>=60 do table.remove(autoMode.sentAt,1) end
+ return math.max(0,8-#autoMode.sentAt)
+end
+local function visibleKey(k)
+ for _,f in ipairs(found) do if f.key==k then return true end end
+ return false
+end
 local translationFile="AnimeHub_English_V14.json"
 local translations={}
 local function pairKey(p) return p.anime.."\t"..p.character end
@@ -708,9 +717,7 @@ end
 local function compareVisible(automatic)
  automatic=automatic==true
  if reviewBusy then return end
- if automatic and not (autoMode.enabled and (autoMode.allowed or autoMode.trialAllowed)) then return end
- local trial=automatic and not autoMode.allowed
- if trial and autoMode.trialUsed>=autoMode.trialLimit then autoMode.enabled=false;return end
+ if automatic and not (autoMode.enabled and autoMode.allowed) then return end
  if not relay.enabled or not watching then
   jointReview={signature=signature,message="Connect relay and resume watcher first."};return
  end
@@ -722,33 +729,40 @@ local function compareVisible(automatic)
  local snapshot=table.clone(found)
  local group=signature
  local generation=relay.generation
- local function current() return alive and relay.enabled and watching and signature==group and generation==relay.generation end
+ local function active() return alive and relay.enabled and watching and generation==relay.generation end
+ local function current() return active() and signature==group end
  reviewBusy=true
  jointReview={signature=group,message="Preparing selected portraits..."}
  task.spawn(function()
   local ok,err=pcall(function()
    local images,keys={},{}
    local recognitionMs,translationMs=0,0
+   local capacity=automatic and availablePortraitSlots() or 4
    for _,f in ipairs(snapshot) do
-    if not current() then return end
-    if f.assetId and not confirmed[f.key] and not (visualCache[f.key] and visualCache[f.key].trace) and (not automatic or not autoMode.seen[f.key]) then
-     if trial and autoMode.trialUsed+#images>=autoMode.trialLimit then break end
-     if automatic then autoMode.seen[f.key]=true end
+    if not active() or (automatic and not autoMode.enabled) then return end
+    if #images>=capacity then break end
+    if visibleKey(f.key) and f.assetId and not confirmed[f.key] and not (visualCache[f.key] and visualCache[f.key].trace) and (not automatic or not autoMode.seen[f.key]) then
      local p,problem=captureReviewImage(f)
-     if p then images[#images+1]=p;keys[#keys+1]=f.key
-     else visualCache[f.key]={state="Pixel capture: "..tostring(problem or "unavailable")} end
+     if p and visibleKey(f.key) then images[#images+1]=p;keys[#keys+1]=f.key
+     elseif not p and visibleKey(f.key) then visualCache[f.key]={state="Pixel capture: "..tostring(problem or "unavailable")} end
     end
    end
-   if not current() then return end
+   if not active() or (automatic and not autoMode.enabled) then return end
+   -- A new clue can appear without invalidating the earlier readable portraits.
+   for i=#keys,1,-1 do if not visibleKey(keys[i]) then table.remove(keys,i);table.remove(images,i) end end
    if #images>0 then
     if relay.used+#images>relay.limit then autoMode.enabled=false;jointReview={signature=group,message="Session recognition limit reached."};return end
     relay.used+=#images
-    if trial then autoMode.trialUsed+=#images;if autoMode.trialUsed>=autoMode.trialLimit then autoMode.enabled=false end end
+    for _,k in ipairs(keys) do
+     autoMode.sentAt[#autoMode.sentAt+1]=os.clock()
+     if automatic then autoMode.seen[k]=true end
+    end
     jointReview={signature=group,message="AnimeTrace identifying "..#images.." portraits..."}
-    local data,problem=relayRequest("/recognize","POST",{images=images,automatic=automatic,trial=trial})
+    local data,problem=relayRequest("/recognize","POST",{images=images,automatic=automatic})
     if not data or type(data.results)~="table" then
      if automatic then autoMode.enabled=false end
-     if current() then jointReview={signature=group,message="Recognition: "..tostring(problem or "invalid reply")} end
+     relay.state="Recognition: "..tostring(problem or "invalid reply")
+     if active() then jointReview={signature=signature,message=relay.state} end
      return
     end
     if not alive or generation~=relay.generation then return end
@@ -765,12 +779,12 @@ local function compareVisible(automatic)
       local stageName=type(v)=="table" and tostring(v.stage or "Recognition") or "Recognition"
       local problem=type(v)=="table" and tostring(v.error or "No result") or "No result"
       visualCache[k]={state=stageName..": "..problem,timing=type(v)=="table" and tonumber(v.ms) or nil}
-      if automatic then autoMode.enabled=false end
+      if automatic then autoMode.enabled=false;relay.state=visualCache[k].state end
      end
     end
    end
    if #images>0 then persistRecent() end
-   if not current() then return end
+   if not active() then return end
    local missing,seen={},{}
    local function rebuild()
     for _,f in ipairs(snapshot) do
@@ -787,7 +801,7 @@ local function compareVisible(automatic)
    rebuild()
    local warning=""
    if #missing>0 then
-    jointReview={signature=group,message="AnimeTrace finished; translating "..#missing.." names..."}
+    if current() then jointReview={signature=group,message="AnimeTrace finished; translating "..#missing.." names..."} end
     local data,problem=relayRequest("/translate","POST",{pairs=missing})
     if not alive or generation~=relay.generation then return end
     if data and type(data.translations)=="table" then
@@ -822,7 +836,8 @@ local function compareVisible(automatic)
   end)
   if not ok then
    if automatic then autoMode.enabled=false end
-   if current() then jointReview={signature=group,message="Review failed: "..tostring(err):sub(1,100)} end
+   relay.state="Review failed: "..tostring(err):sub(1,100)
+   if active() then jointReview={signature=signature,message=relay.state} end
   end
   reviewBusy=false
  end)
@@ -833,11 +848,8 @@ autoMode.button=button(auto,"Auto: OFF",162,0,134,24,function()
  if not relay.enabled or not watching then
   jointReview={signature=signature,message="Connect AnimeTrace and resume watcher first."};return
  end
- if not autoMode.allowed and not autoMode.trialAllowed then
-  jointReview={signature=signature,message="Deploy V14.3 Worker to enable the automatic test."};return
- end
- if not autoMode.allowed and autoMode.trialUsed>=autoMode.trialLimit then
-  jointReview={signature=signature,message="Automatic test complete. F6 remains available."};return
+ if not autoMode.allowed then
+  jointReview={signature=signature,message="Deploy the V14.4 Worker to enable auto mode."};return
  end
  autoMode.enabled=not autoMode.enabled
  identifyNext=false
@@ -1012,21 +1024,22 @@ local function scan()
   -- Discard queued lookups from the previous question, but keep completed cache entries.
   local keep={};for _,n in ipairs(queue) do if activeAssets[n] then keep[#keep+1]=n else queued[n]=nil end end;queue=keep
  end
- -- One explicit query may be armed before portraits appear. Never loop external recognition.
+ -- Respect the personal lookup rate limit; only query distinct visible uncached portraits.
  found=unique
  if identifyNext and #found>0 and relay.enabled and not reviewBusy then identifyNext=false;compareVisible(false) end
- if (autoMode.allowed or (autoMode.trialAllowed and autoMode.trialUsed<autoMode.trialLimit)) and autoMode.enabled and relay.enabled and not reviewBusy and os.clock()-autoMode.stableAt>=0.6 then
-  for _,f in ipairs(found) do
-   if f.assetId and not confirmed[f.key] and not visualCache[f.key] and not autoMode.seen[f.key] then compareVisible(true);break end
+ if autoMode.allowed and autoMode.enabled and relay.enabled and not reviewBusy and os.clock()-autoMode.stableAt>=0.4 then
+  if availablePortraitSlots()>0 then
+   for _,f in ipairs(found) do
+    if f.assetId and not confirmed[f.key] and not visualCache[f.key] and not autoMode.seen[f.key] then compareVisible(true);break end
+   end
   end
  end
- if autoMode.allowed then autoMode.button.Text=autoMode.enabled and "Auto: ON" or "Auto: OFF"
- elseif autoMode.trialAllowed then
-  autoMode.button.Text=autoMode.trialUsed>=autoMode.trialLimit and "Test complete" or ("Test "..(autoMode.enabled and "ON" or "OFF").." "..autoMode.trialUsed.."/"..autoMode.trialLimit)
- else autoMode.button.Text="Auto: update Worker" end
+ autoMode.button.Text=not autoMode.allowed and "Auto: OFF" or (autoMode.enabled and "Auto: ON" or "Auto: OFF")
  update()
  if not answer then status.Text="AUTO | waiting for the anime answer box"
  elseif #found==0 then status.Text="AUTO | answer box detected; waiting for clue cards"
+ elseif autoMode.enabled and reviewBusy then status.Text="AUTO | recognition / translation in progress"
+ elseif autoMode.enabled and availablePortraitSlots()==0 then status.Text="AUTO | waiting for request rate limit"
  else status.Text=("AUTO | %d clue(s) | %s"):format(#found,isCharacters and "Characters" or "visible cards") end
 end
 task.spawn(function()
@@ -1094,9 +1107,9 @@ connectBtn=button(settings,"Connect AnimeTrace",0,240,216,29,function()
   local data,err=relayRequest("/health","GET")
   if not alive or generation~=relay.generation then return end
   if not data or not data.ok then relay.state="Connection failed: "..tostring(err or "invalid response");relay.token="";return end
-  if data.provider~="animetrace" or data.version~=14 or data.revision~=1 then relay.state="Deploy V14.1 AnimeTrace Worker first";relay.token="";return end
+  if data.provider~="animetrace" or data.version~=14 or data.revision~=2 then relay.state="Deploy V14.4 AnimeTrace Worker first";relay.token="";return end
   relay.enabled=true
-  autoMode.allowed=data.automationAllowed==true;autoMode.trialAllowed=data.autoTrialAllowed==true;autoMode.enabled=false
+  autoMode.allowed=data.automationAllowed==true;autoMode.enabled=autoMode.allowed
   relay.state=data.gemini and "Relay connected | checking AnimeTrace..." or "Relay connected | Gemini key missing"
   jointReview=nil;signature=""
   local diagnostic,issue=relayRequest("/diagnostics","GET")
@@ -1110,7 +1123,7 @@ connectBtn=button(settings,"Connect AnimeTrace",0,240,216,29,function()
  end)
 end)
 button(settings,"Disconnect AI",230,240,216,29,function()
- relay.enabled=false;relay.generation+=1;relay.token="";relay.state="AI disconnected";identifyNext=false;autoMode.enabled=false;autoMode.allowed=false;autoMode.trialAllowed=false;jointReview=nil;signature=""
+ relay.enabled=false;relay.generation+=1;relay.token="";relay.state="AI disconnected";identifyNext=false;autoMode.enabled=false;autoMode.allowed=false;jointReview=nil;signature=""
 end)
 task.spawn(function() while alive do relayLabel.Text=relay.state.."\nOnly readable clue pixels are sent. Session limit: "..relay.used.."/"..relay.limit.." portrait queries (keep providers free).";task.wait(.5) end end)
 bind(UIS.InputBegan,function(i)

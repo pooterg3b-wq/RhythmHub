@@ -40,7 +40,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V2",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V3",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -156,158 +156,252 @@ button(c,"Remove",301,126,145,31,function() local n=id(asset.Text);if n then mem
 cout.Text="No verified asset IDs were available from screenshots. Add your own labeled references."
 -- Watch only a user-selected on-screen region in an authorized practice UI.
 -- A label is never invented from an unknown asset. Crop data distinguishes sprites.
-local GuiService=game:GetService("GuiService")
+-- Automatic visible-clue recognition in a permitted practice environment.
+-- Uses public asset metadata, not pixel inference. Does not inspect hidden clues or submit answers.
+local Marketplace=game:GetService("MarketplaceService")
 local labels=type(env.AnimeHubLabelsV2)=="table" and env.AnimeHubLabelsV2 or {}
 env.AnimeHubLabelsV2=labels
 local auto=pages.Auto
-local region=nil
-local calibration=0
-local firstPoint=nil
-local watching=false
-local onlySeated=false
+local watching=true
 local found={}
 local selected=1
 local signature=""
+local cache={}
+local pending={}
+local queue={}
+local queued={}
 local function viewport()
  local camera=workspace.CurrentCamera
  return camera and camera.ViewportSize or Vector2.new(1,1)
 end
-local function point(input)
- local inset=GuiService:GetGuiInset()
- local v=viewport()
- return Vector2.new((input.Position.X-inset.X)/math.max(1,v.X),(input.Position.Y-inset.Y)/math.max(1,v.Y))
-end
-local function imageKey(o)
- local raw=tostring(o.Image)
- if raw=="" then return nil end
- local n=id(raw) or raw
- local a,b=o.ImageRectOffset,o.ImageRectSize
- if b.X>0 and b.Y>0 then n=n..":"..a.X..","..a.Y..","..b.X..","..b.Y end
- return n
-end
 local function visibleRect(o)
- if o.ImageTransparency>=0.99 or not o.Visible then return nil end
- local pos=o.AbsolutePosition;local sz=o.AbsoluteSize
- if sz.X<18 or sz.Y<18 then return nil end
+ if not o.Visible or o:IsDescendantOf(gui) then return nil end
+ local pos,sz=o.AbsolutePosition,o.AbsoluteSize
  local x1,y1,x2,y2=pos.X,pos.Y,pos.X+sz.X,pos.Y+sz.Y
- local a=o.Parent;local screen=false
+ local a=o.Parent
+ local screen=false
  while a and a~=parent do
-  if a==gui then return nil end
   if a:IsA("GuiObject") then
    if not a.Visible then return nil end
    if a.ClipsDescendants then
-    local p=a.AbsolutePosition;local z=a.AbsoluteSize
+    local p,z=a.AbsolutePosition,a.AbsoluteSize
     x1=math.max(x1,p.X);y1=math.max(y1,p.Y);x2=math.min(x2,p.X+z.X);y2=math.min(y2,p.Y+z.Y)
    end
-  elseif a:IsA("ScreenGui") then if not a.Enabled then return nil end;screen=true end
+  elseif a:IsA("CanvasGroup") and a.GroupTransparency>=.99 then return nil
+  elseif a:IsA("ScreenGui") then
+   if not a.Enabled then return nil end
+   screen=true
+  end
   a=a.Parent
  end
  if not screen or a~=parent or x2-x1<18 or y2-y1<18 then return nil end
  return x1,y1,x2,y2
 end
-local instr=text(auto,"Calibrate once in a permitted practice round. Select two opposite corners around the clue images.",0,0,446,39,12,C.muted)
+local function imageKey(o)
+ local raw=tostring(o.Image)
+ if raw=="" then return nil end
+ local assetId=id(raw)
+ local k=assetId or raw
+ local a,b=o.ImageRectOffset,o.ImageRectSize
+ if b.X>0 and b.Y>0 then k=k..":"..a.X..","..a.Y..","..b.X..","..b.Y end
+ return k,assetId
+end
+-- Whole-word matching reduces misleading hits on generic filenames.
+local generic={}
+for word in ("anime image images asset decal picture portrait character characters hard medium easy extreme icon thumbnail background screenshot frame card art render wallpaper texture render png jpg jpeg webp test default copy edit new title name girl boy man woman face eyes power shadow light dark happy king queen rock mob ray nine twelve nine ten one two zero nine"):gmatch("%S+") do generic[word]=true end
+local function words(s)
+ return tostring(s or ""):gsub("([a-z])([A-Z])","%1 %2"):lower():gsub("é","e"):gsub("×","x"):gsub("[^%w]+"," "):gsub("^%s+",""):gsub("%s+$","")
+end
+local function matchesName(hay,needle)
+ local n=words(needle)
+ if #n<4 or generic[n] or n:match("^%d+$") then return false end
+ if hay==n then return true end
+ if #n>=5 and (" "..hay.." "):find(" "..n.." ",1,true) then return true end
+ return false
+end
+local function infer(raw)
+ local hay=words(raw)
+ local matches={}
+ if hay=="" then return matches end
+ for _,a in ipairs(db) do
+  local best,character=0,nil
+  for _,n in ipairs(a.characters) do
+   if matchesName(hay,n) then
+    local nword=words(n)
+    local points=nword:find(" ",1,true) and 8 or 5
+    if points>best then best=points;character=n end
+   end
+  end
+  local explicit=matchesName(hay,a.title)
+  for _,alias in ipairs(a.aliases) do if #words(alias)>=5 and matchesName(hay,alias) then explicit=true end end
+  if explicit then best+=10 end
+  if best>0 then matches[#matches+1]={anime=a.title,character=character,score=best,source="Public asset name"} end
+ end
+ table.sort(matches,function(a,b) if a.score~=b.score then return a.score>b.score end;return a.anime<b.anime end)
+ return matches
+end
+local function queueAsset(n)
+ if not n or queued[n] or pending[n] then return end
+ local entry=cache[n]
+ if entry and (entry.ok or os.clock()-entry.at<60) then return end
+ if #queue>=20 then return end
+ queue[#queue+1]=n;queued[n]=true
+end
+task.spawn(function()
+ while alive do
+  local n=table.remove(queue,1)
+  if n then
+   queued[n]=nil
+   pending[n]=true
+   local ok,info=pcall(function() return Marketplace:GetProductInfoAsync(tonumber(n),Enum.InfoType.Asset) end)
+   if not ok then
+    -- Older Roblox runtime fallback; ordinary documented API only.
+    ok,info=pcall(function() return Marketplace:GetProductInfo(tonumber(n),Enum.InfoType.Asset) end)
+   end
+   local assetName=ok and type(info)=="table" and tostring(info.Name or "") or ""
+   cache[n]={ok=assetName~="",at=os.clock(),name=assetName,matches=infer(assetName)}
+   pending[n]=nil
+   task.wait(.55)
+  else task.wait(.2) end
+ end
+end)
+local result=text(auto,"Waiting for a visible practice question...",0,84,446,66,16,C.white)
+text(auto,"AUTO DETECTION  /  character cards only\nStarts automatically; no area selection required.",0,0,446,40,12,C.muted)
 local monitorBtn
-local selectBtn
-local result=text(auto,"No clue region set.",0,86,446,57,14,C.white)
-local preview=new("ImageLabel",auto,{Position=UDim2.fromOffset(0,148),Size=UDim2.fromOffset(100,100),BackgroundColor3=C.panel,Image="",ScaleType=Enum.ScaleType.Fit,BorderSizePixel=0})
+local preview=new("ImageLabel",auto,{Position=UDim2.fromOffset(0,154),Size=UDim2.fromOffset(102,120),BackgroundColor3=C.panel,Image="",ScaleType=Enum.ScaleType.Fit,BorderSizePixel=0})
 stroke(preview)
-local character=field(auto,"Character name",110,148,336,32)
-local series=field(auto,"Anime title / alias",110,190,336,32)
-local extra=text(auto,"Unknown images need a one-time label.",0,292,446,50,12,C.muted)
-local function showSelection()
+local detail=text(auto,"",112,154,334,120,12,C.muted)
+local extra=text(auto,"Recognizes descriptive asset names, not image pixels.",0,280,446,68,12,C.muted)
+local function candidates(f)
+ local label=labels[f.key]
+ if label and label.anime then return {{anime=label.anime,character=label.character,score=30,source="Saved reference"}} end
+ if type(memory[f.key])=="string" then return {{anime=memory[f.key],score=25,source="Saved reference"}} end
+ local e=f.assetId and cache[f.assetId]
+ return e and e.matches or {}
+end
+local function update()
+ local votes={}
+ for _,f in ipairs(found) do
+  local c=candidates(f)
+  -- Only the most credible candidates from each image contribute.
+  local top=c[1] and c[1].score or 0
+  for _,m in ipairs(c) do
+   if m.score==top then
+    local v=votes[m.anime] or {anime=m.anime,score=0,clues=0}
+    v.score+=m.score;v.clues+=1;votes[m.anime]=v
+   end
+  end
+ end
+ local sorted={}
+ for _,v in pairs(votes) do sorted[#sorted+1]=v end
+ table.sort(sorted,function(a,b) if a.clues~=b.clues then return a.clues>b.clues end;if a.score~=b.score then return a.score>b.score end;return a.anime<b.anime end)
  local f=found[selected]
  if not f then
-  preview.Image="";character.Text="";series.Text=""
-  result.Text=watching and "Waiting for visible clue images..." or "Watcher paused."
+  preview.Image="";detail.Text=""
+  result.Text=watching and "Waiting for a visible practice question..." or "Watcher paused."
+  extra.Text="Clues will be detected automatically when the question appears."
   return
  end
  preview.Image=f.image;preview.ImageRectOffset=f.offset;preview.ImageRectSize=f.size
- local a=labels[f.key]
- local oldMatch=memory[f.key]
- character.Text=a and a.character or ""
- series.Text=a and a.anime or (type(oldMatch)=="string" and oldMatch or "")
- result.Text=("Clue %d/%d | "):format(selected,#found)..(a and (a.character.." — "..a.anime) or (oldMatch and ("Anime: "..tostring(oldMatch).." (character unknown)") or "Unknown image"))
- extra.Text="Asset: "..f.key.."\nExact reference match only."
-end
-local function scan()
- if not region then return end
- local hum=Players.LocalPlayer.Character and Players.LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
- if onlySeated and not (hum and hum.SeatPart) then
-  if signature~="seated-wait" then signature="seated-wait";found={};selected=1;showSelection();result.Text="Waiting for a Roblox seat." end
-  return
+ local c=candidates(f);local e=f.assetId and cache[f.assetId]
+ if c[1] then
+  local n=c[1]
+  local tied=c[2] and c[2].score==n.score
+  detail.Text=("Image %d/%d\n"):format(selected,#found)..(n.character or "Character unknown").."\n"..(tied and "Multiple possible anime" or n.anime).."\n"..n.source
+ elseif e and e.ok then
+  detail.Text=("Image %d/%d\nAsset name: %s\nNo reliable name match"):format(selected,#found,e.name)
+ elseif e then
+  detail.Text=("Image %d/%d\nPublic metadata unavailable"):format(selected,#found)
+ else
+  detail.Text=("Image %d/%d\n%s"):format(selected,#found,f.assetId and "Checking public asset name..." or "No supported asset ID")
  end
+ if sorted[1] then
+  local a,b=sorted[1],sorted[2]
+  local ambiguous=b and a.clues==b.clues and a.score==b.score
+  result.Text=(ambiguous and "Possible anime:\n" or "Suggested anime:\n")..a.anime..(ambiguous and (" / "..b.anime) or "")
+  local alts={}
+  for i=2,math.min(3,#sorted) do alts[#alts+1]=sorted[i].anime end
+  extra.Text=("Matched %d/%d visible clues."):format(a.clues,#found)..(#alts>0 and ("\nOther: "..table.concat(alts," / ")) or "").."\nName-based suggestion; verify before answering."
+ else
+  result.Text="Unknown anime — "..#found.." visible clue(s)"
+  extra.Text="No reliable title or character name in available metadata. A visual model or labeled reference is needed."
+ end
+end
+monitorBtn=button(auto,"Pause watcher",0,45,143,31,function()
+ watching=not watching;monitorBtn.Text=watching and "Pause watcher" or "Resume watcher"
+ if not watching then found={};selected=1;signature="";update() end
+end)
+button(auto,"Next image",151,45,143,31,function()
+ if #found>0 then selected=selected%#found+1;update() end
+end)
+button(auto,"Refresh",302,45,144,31,function()
+ signature="";for k,e in pairs(cache) do if not e.ok then cache[k]=nil end end
+end)
+local function scan()
  local v=viewport()
- local left,top,right,bottom=region[1]*v.X,region[2]*v.Y,region[3]*v.X,region[4]*v.Y
+ local all=parent:GetDescendants()
+ local answer=nil
+ local isCharacters=false
+ -- The screenshots show the answer field just below the four clue cards.
+ -- Use the actual visible answer field if possible, not mouse calibration.
+ for _,o in ipairs(all) do
+  if o:IsA("TextBox") then
+   local ph=words(o.PlaceholderText)
+   if ph:find("type the anime",1,true) and visibleRect(o) then answer=o end
+  elseif o:IsA("TextLabel") or o:IsA("TextButton") then
+   if words(o.Text)=="characters" and visibleRect(o) then isCharacters=true end
+  end
+ end
  local nextFound={}
- for _,o in ipairs(parent:GetDescendants()) do
-  if (o:IsA("ImageLabel") or o:IsA("ImageButton")) and not o:IsDescendantOf(gui) then
-   local x1,y1,x2,y2=visibleRect(o)
-   if x1 then
-    local x,y=(x1+x2)/2,(y1+y2)/2
-    if x>=left and x<=right and y>=top and y<=bottom then
-     local k=imageKey(o)
-     if k then nextFound[#nextFound+1]={key=k,image=o.Image,offset=o.ImageRectOffset,size=o.ImageRectSize,x=x,y=y} end
+ if answer then
+  local ax,ay,ar=visibleRect(answer)
+  local left=math.max(0,ax-v.X*.035)
+  local right=math.min(v.X,ar+v.X*.15)
+  local top=math.max(0,ay-v.Y*.60)
+  local bottom=ay
+  -- Only large portrait-shaped cards above the visible answer box.
+  for _,o in ipairs(all) do
+   if (o:IsA("ImageLabel") or o:IsA("ImageButton")) and o.ImageTransparency<.95 then
+    local x1,y1,x2,y2=visibleRect(o)
+    if x1 then
+     local w,h=x2-x1,y2-y1;local x,y=(x1+x2)/2,(y1+y2)/2
+     if x>=left and x<=right and y>=top and y<=bottom and w>=v.X*.065 and w<=v.X*.27 and h>=v.Y*.18 and h<=v.Y*.67 and w/h>=.35 and w/h<=1.1 then
+      local k,n=imageKey(o)
+      if k then nextFound[#nextFound+1]={key=k,assetId=n,image=o.Image,offset=o.ImageRectOffset,size=o.ImageRectSize,x=x,y=y,area=w*h} end
+     end
     end
    end
   end
  end
- table.sort(nextFound,function(a,b) if math.abs(a.y-b.y)>8 then return a.y<b.y end;if a.x~=b.x then return a.x<b.x end;return a.key<b.key end)
- local unique,seen,keys={},{},{}
+ -- Group overlapping images into one candidate per clue slot. Largest portrait first.
+ table.sort(nextFound,function(a,b) if a.area~=b.area then return a.area>b.area end;return a.key<b.key end)
+ local unique,seen={},{}
  for _,f in ipairs(nextFound) do
-  if not seen[f.key] then seen[f.key]=true;unique[#unique+1]=f;keys[#keys+1]=f.key end
+  local overlap=false
+  for _,g in ipairs(unique) do if math.abs(f.x-g.x)<v.X*.065 and math.abs(f.y-g.y)<v.Y*.11 then overlap=true;break end end
+  if not seen[f.key] and not overlap and #unique<4 then
+   seen[f.key]=true;unique[#unique+1]=f
+  end
  end
+ table.sort(unique,function(a,b) if a.x~=b.x then return a.x<b.x end;return a.key<b.key end)
+ local keys={}
+ for _,f in ipairs(unique) do keys[#keys+1]=f.key;queueAsset(f.assetId) end
  local sig=table.concat(keys,"|")
- if sig~=signature then signature=sig;found=unique;selected=1;showSelection() end
+ if sig~=signature then signature=sig;selected=1 end
+ found=unique
+ selected=math.max(1,math.min(selected,#found))
+ update()
+ if not answer then status.Text="AUTO | waiting for the anime answer box"
+ elseif #found==0 then status.Text="AUTO | answer box detected; waiting for clue cards"
+ else status.Text=("AUTO | %d clue(s) | %s"):format(#found,isCharacters and "Characters" or "visible cards") end
 end
-button(auto,"Set clue area",0,46,143,31,function()
- calibration=1;firstPoint=nil;watching=false
- monitorBtn.Text="Start watcher"
- open(false)
- restore.Visible=false
- status.Text="Select top-left and bottom-right of clue area."
-end)
-monitorBtn=button(auto,"Start watcher",151,46,143,31,function()
- if not region then result.Text="Set clue area first.";return end
- watching=not watching;signature="force-refresh"
- monitorBtn.Text=watching and "Pause watcher" or "Start watcher"
- if not watching then found={};selected=1;showSelection() end
-end)
-selectBtn=button(auto,"Next image",302,46,144,31,function()
- if #found>0 then selected=selected%#found+1;showSelection() end
-end)
-button(auto,"Save character",110,231,336,31,function()
- local f=found[selected];local name=trim(character.Text);local a=exactTitle(series.Text)
- if not f or name=="" or not a then result.Text="Select a clue and enter its character + known anime.";return end
- labels[f.key]={character=name,anime=a.title}
- memory[f.key]=a.title
- showSelection()
- extra.Text="Saved in current session. No external upload."
-end)
-local seatBtn
-seatBtn=button(auto,"Seat requirement: OFF",0,258,446,29,function()
- onlySeated=not onlySeated;seatBtn.Text="Seat requirement: "..(onlySeated and "ON" or "OFF");signature="force-refresh"
-end)
-bind(UIS.InputBegan,function(input)
- if calibration==0 then return end
- if input.KeyCode==Enum.KeyCode.Escape then calibration=0;open(true);return end
- if input.UserInputType~=Enum.UserInputType.MouseButton1 and input.UserInputType~=Enum.UserInputType.Touch then return end
- local p=point(input)
- if calibration==1 then firstPoint=p;calibration=2;return end
- calibration=0
- local x1,x2=math.min(firstPoint.X,p.X),math.max(firstPoint.X,p.X)
- local y1,y2=math.min(firstPoint.Y,p.Y),math.max(firstPoint.Y,p.Y)
- open(true)
- if x2-x1<.02 or y2-y1<.02 then result.Text="Area too small. Try again.";return end
- region={x1,y1,x2,y2};signature="force-refresh";watching=true
- monitorBtn.Text="Pause watcher";status.Text="Clue watcher active | visible references only"
-end)
 task.spawn(function()
  while alive do
   if watching then
    local ok,err=pcall(scan)
-   if not ok then watching=false;monitorBtn.Text="Start watcher";result.Text="Watcher error: "..tostring(err) end
+   if not ok then status.Text="Watcher: "..tostring(err):sub(1,105) end
   end
-  task.wait(.65)
+  task.wait(.40)
  end
 end)
 local pr=pages.Practice
@@ -347,12 +441,12 @@ text(settings,#db.." candidate titles\n"..characterCount.." character-name entri
 local keyBtn
 keyBtn=button(settings,"Menu key: RightShift",0,84,446,33,function() rebinding=true;keyBtn.Text="Press a key (Esc cancels)" end)
 button(settings,"Restore default shortcut",0,126,446,33,function() key=Enum.KeyCode.RightShift;rebinding=false;keyBtn.Text="Menu key: "..key.Name end)
-text(settings,"Lookup: enter multiple clues separated by commas.\nClues: exact matches only, manually supplied IDs.\nPractice: independent character-name quiz.\nAuto: exact matching of labeled visible images only. No pixel recognition or answer submission.",0,171,446,147,13,C.muted)
+text(settings,"Lookup: enter multiple clues separated by commas.\nClues: exact matches only, manually supplied IDs.\nPractice: independent character-name quiz.\nAuto: detects visible portrait cards and checks public asset names. No pixel recognition or answer submission.",0,171,446,147,13,C.muted)
 bind(UIS.InputBegan,function(i)
- if calibration~=0 or i.UserInputType~=Enum.UserInputType.Keyboard or UIS:GetFocusedTextBox() then return end
+ if i.UserInputType~=Enum.UserInputType.Keyboard or UIS:GetFocusedTextBox() then return end
  if rebinding then if i.KeyCode~=Enum.KeyCode.Escape and i.KeyCode~=Enum.KeyCode.Unknown then key=i.KeyCode end;rebinding=false;keyBtn.Text="Menu key: "..key.Name;return end
  if i.KeyCode==key then open(not frame.Visible) end
 end)
 gui.Destroying:Connect(function() alive=false;for _,v in ipairs(con) do v:Disconnect() end;table.clear(con) end)
 search();advance();show("Auto")
-status.Text=#db.." titles | "..characterCount.." name entries | reference watcher"
+status.Text=#db.." titles | "..characterCount.." name entries | automatic watcher"

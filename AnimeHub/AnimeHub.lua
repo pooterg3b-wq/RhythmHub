@@ -1,4 +1,4 @@
--- AnimeHub V8 | reference and authorized practice clue watcher.
+-- AnimeHub V9 | Cloudflare vision | reference and authorized practice clue watcher.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -40,7 +40,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V8",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V9",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -523,10 +523,11 @@ local function onlineIdentify(f,pixels,W,H,x,y,w,h)
  local data,err=relayRequest("/identify","POST",payload)
  if generation~=relay.generation then return {state="AI configuration changed"} end
  if not data then
+  if tostring(err):find("Cloudflare quota",1,true) or tostring(err):find("current plan",1,true) then relay.enabled=false;relay.generation+=1 end
   relay.state="AI: "..tostring(err)
   return {state=tostring(err):sub(1,90)}
  end
- relay.state="AI connected | "..relay.used.."/"..relay.limit.." requests"
+ relay.state="Cloudflare AI | "..relay.used.."/"..relay.limit.." requests"
  local anime=type(data.anime)=="string" and data.anime or ""
  local character=type(data.character)=="string" and data.character or ""
  if anime=="" or (data.certainty~="high" and data.certainty~="medium") then
@@ -820,7 +821,7 @@ local keyBtn
 keyBtn=button(settings,"Menu key: RightShift",0,84,446,33,function() rebinding=true;keyBtn.Text="Press a key (Esc cancels)" end)
 button(settings,"Restore default shortcut",0,126,446,33,function() key=Enum.KeyCode.RightShift;rebinding=false;keyBtn.Text="Menu key: "..key.Name end)
 local relayURL=field(settings,"HTTPS vision relay URL",0,164,446,32)
-local relayToken=field(settings,"Private relay token (not OpenAI key)",0,202,446,32)
+local relayToken=field(settings,"Private ANIMEHUB_TOKEN",0,202,446,32)
 local relayLabel=text(settings,relay.state,0,274,446,68,12,C.muted)
 local connectBtn
 connectBtn=button(settings,"Connect AI vision",0,240,216,29,function()
@@ -837,15 +838,16 @@ connectBtn=button(settings,"Connect AI vision",0,240,216,29,function()
   local data,err=relayRequest("/health","GET")
   if not alive or generation~=relay.generation then return end
   if not data or not data.ok then relay.state="Connection failed: "..tostring(err or "invalid response");relay.token="";return end
+  if data.provider~="cloudflare" or data.version~=9 then relay.state="Deploy V9 Cloudflare-only Worker first";relay.token="";return end
   relay.enabled=true
-  relay.state="AI connected: "..tostring(data.model)
+  relay.state="Cloudflare AI connected"
   table.clear(visualCache);signature=""
  end)
 end)
 button(settings,"Disconnect AI",230,240,216,29,function()
  relay.enabled=false;relay.generation+=1;relay.token="";relay.state="AI disconnected";table.clear(visualCache);signature=""
 end)
-task.spawn(function() while alive do relayLabel.Text=relay.state.."\nOnly readable clue pixels are sent. Session limit: "..relay.used.."/"..relay.limit.." paid requests.";task.wait(.5) end end)
+task.spawn(function() while alive do relayLabel.Text=relay.state.."\nOnly readable clue pixels are sent. Session limit: "..relay.used.."/"..relay.limit.." vision requests (Cloudflare Free plan required).";task.wait(.5) end end)
 bind(UIS.InputBegan,function(i)
  if i.UserInputType~=Enum.UserInputType.Keyboard or UIS:GetFocusedTextBox() then return end
  if rebinding then if i.KeyCode~=Enum.KeyCode.Escape and i.KeyCode~=Enum.KeyCode.Unknown then key=i.KeyCode end;rebinding=false;keyBtn.Text="Menu key: "..key.Name;return end

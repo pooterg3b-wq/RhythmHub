@@ -1,4 +1,4 @@
--- AnimeHub V14.7 | Cloudflare vision | reference and authorized practice clue watcher.
+-- AnimeHub V14.8 EXPERIMENTAL | local post-question learning for authorized solo practice.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -79,7 +79,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V14.7",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V14.8",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -113,10 +113,10 @@ local tabs,pages={},{}
 local function show(n)
  for k,p in pairs(pages) do p.Visible=k==n;tabs[k].BackgroundColor3=k==n and C.red or C.panel end
 end
-local names={"Auto","Lookup","Clues","Practice","Settings"}
+local names={"Auto","Lookup","Clues","Practice","Learning","Settings"}
 for i,n in ipairs(names) do local name=n
  local p=new("Frame",frame,{Position=UDim2.fromOffset(12,98),Size=UDim2.fromOffset(446,348),BackgroundTransparency=1,Visible=false})
- pages[name]=p;tabs[name]=button(frame,name,12+(i-1)*90,60,86,30,function() show(name) end)
+ pages[name]=p;tabs[name]=button(frame,name,12+(i-1)*75,60,71,30,function() show(name) end)
 end
 local function results(p,y,h)
  local sc=new("ScrollingFrame",p,{Position=UDim2.fromOffset(0,y),Size=UDim2.fromOffset(446,h),BackgroundColor3=C.panel,BorderSizePixel=0,ScrollBarThickness=4,AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.new()});stroke(sc)
@@ -514,6 +514,7 @@ local portraitPayloads={}
 local jointReview=nil
 local reviewBusy=false
 local identifyNext=false
+local learningMode={enabled=false,file="AnimeHub_Learned_V148.json",entries={},count=0,rounds=0,dry=0,sessionNew=0,sessionRounds=0,notice="Ready for authorized solo practice.",storage="Not loaded",lastCommit="",lastCommitAt=0,candidate="",stableAt=0,canWrite=true}
 local autoMode={allowed=false,enabled=false,seen={},stableAt=0,button=nil,sentAt={},cooldownUntil=0,lastError="",stopReason=""}
 function autoMode.failure(problem,stageName)
  local msg=tostring(problem or "Unknown recognition failure"):sub(1,160)
@@ -792,6 +793,7 @@ local function captureReviewImage(f)
  return nil,ok and "Unsupported image or crop" or tostring(payload):sub(1,150)
 end
 local function compareVisible(automatic)
+ if learningMode.enabled then return end
  automatic=automatic==true
  if reviewBusy then return end
  if automatic and (not (autoMode.enabled and autoMode.allowed) or os.clock()<autoMode.cooldownUntil) then return end
@@ -806,7 +808,7 @@ local function compareVisible(automatic)
  local snapshot=table.clone(found)
  local group=signature
  local generation=relay.generation
- local function active() return alive and relay.enabled and watching and generation==relay.generation end
+ local function active() return alive and relay.enabled and watching and not learningMode.enabled and generation==relay.generation end
  local function current() return active() and signature==group end
  reviewBusy=true
  jointReview={signature=group,message="Preparing selected portraits..."}
@@ -1036,6 +1038,148 @@ button(auto,"Clear current matches",230,30,216,32,function()
  persistRecent()
  jointReview=nil
 end)
+-- Experimental read-only observer. Never submits answers, clicks reward buttons, or queries a provider.
+-- Observations stay separate from the manually confirmed reference cache.
+function learningMode.load()
+ if type(readfile)~="function" or type(writefile)~="function" then learningMode.canWrite=false;learningMode.storage="Session only: local file I/O unavailable";return end
+ local ok,raw=pcall(readfile,learningMode.file)
+ if not ok then
+  if type(isfile)=="function" then
+   local checked,exists=pcall(isfile,learningMode.file)
+   if not checked or exists then learningMode.canWrite=false;learningMode.storage="Existing database unreadable; not overwritten";return end
+  end
+  learningMode.storage="New local database";return
+ end
+ if type(raw)~="string" or #raw>8000000 then learningMode.canWrite=false;learningMode.storage="Database too large or unreadable; not overwritten";return end
+ local parsed,data=pcall(function()return Http:JSONDecode(raw)end)
+ if not parsed or type(data)~="table" or data.version~=1 or type(data.entries)~="table" then learningMode.canWrite=false;learningMode.storage="Invalid database; not overwritten";return end
+ for k,e in pairs(data.entries) do
+  if not validKey(k) or type(e)~="table" or type(e.anime)~="string" or #e.anime<1 or #e.anime>200 or learningMode.count>=20000 then
+   learningMode.canWrite=false;learningMode.storage="Invalid entry or capacity exceeded; original file preserved";return
+  end
+  local alternatives={}
+  if type(e.alternatives)=="table" then
+   for _,a in ipairs(e.alternatives) do
+    if type(a)=="string" and #a>0 and #a<=200 and #alternatives<20 then alternatives[#alternatives+1]=a end
+   end
+  end
+  learningMode.entries[k]={anime=e.anime,alternatives=alternatives}
+  learningMode.count+=1
+ end
+ learningMode.rounds=math.max(0,math.floor(tonumber(data.rounds) or 0))
+ learningMode.storage="Loaded locally"
+end
+function learningMode.save()
+ if not learningMode.canWrite then return end
+ local ok=pcall(function()
+  local raw=Http:JSONEncode({version=1,rounds=learningMode.rounds,entries=learningMode.entries})
+  assert(#raw<=8000000,"Database exceeds safe size")
+  writefile(learningMode.file,raw)
+  assert(readfile(learningMode.file)==raw,"Readback mismatch")
+ end)
+ learningMode.storage=ok and "Saved locally" or "Save failed; current observations are in memory"
+end
+function learningMode.render()
+ if not learningMode.info then return end
+ local titles,conflicts={},0
+ for _,e in pairs(learningMode.entries) do
+  titles[norm(e.anime)]=true
+  if #e.alternatives>0 then conflicts+=1 end
+ end
+ local titleCount=0;for _ in pairs(titles) do titleCount+=1 end
+ learningMode.toggle.Text=learningMode.enabled and "Learning: ON" or "Learning: OFF"
+ learningMode.info.Text=("Saved portrait IDs: %d | Series observed: %d\nQuestions observed: %d | New this session: %d\nConflicting IDs: %d | No-new streak: %d\n%s\n\n%s"):format(learningMode.count,titleCount,learningMode.rounds,learningMode.sessionNew,conflicts,learningMode.dry,learningMode.storage,learningMode.notice)
+end
+function learningMode.observe(all,v,answer,isCharacters)
+ -- Only the completed-question layout shown in the supplied Easy/Characters example:
+ -- no visible answer input, visible MISSED marker, four large portrait cards, and a central title.
+ if answer or not isCharacters then learningMode.candidate="";learningMode.lastCommit="";return end
+ local cards,labels={},{}
+ local missed=false
+ for _,o in ipairs(all) do
+  if o:IsA("TextLabel") or o:IsA("TextButton") then
+   local x1,y1,x2,y2=visibleRect(o)
+   if x1 then
+    local s=trim(tostring(o.Text or ""));local w=words(s)
+    if w=="missed" then missed=true end
+    local cx,cy=(x1+x2)/2,(y1+y2)/2
+    if #s>=2 and #s<=200 and norm(s)~="" and cx>=v.X*.38 and cx<=v.X*.62 and cy>=v.Y*.53 and cy<=v.Y*.84 and x2-x1>=v.X*.10 and y2-y1>=v.Y*.025 and not ({["missed"]=true,["correct"]=true,["characters"]=true,["final results"]=true,["play again"]=true,["type the anime"]=true,["points"]=true,["skip"]=true,["players"]=true,["powers"]=true,["left"]=true,["easy"]=true,["medium"]=true,["hard"]=true,["otaku"]=true})[w] and not s:match("^%d+$") then
+     local canonical=exactTitle(s)
+     local score=(canonical and 3 or 0)+math.min(1,(x2-x1)/v.X)+math.min(1,(y2-y1)/v.Y)
+     labels[#labels+1]={title=s,score=score,normalized=norm(s)}
+    end
+   end
+  elseif (o:IsA("ImageLabel") or o:IsA("ImageButton")) and o.ImageTransparency<.95 then
+   local x1,y1,x2,y2=visibleRect(o)
+   if x1 then
+    local w,h=x2-x1,y2-y1;local x,y=(x1+x2)/2,(y1+y2)/2
+    if y>=v.Y*.15 and y<=v.Y*.55 and w>=v.X*.10 and w<=v.X*.30 and h>=v.Y*.25 and h<=v.Y*.72 and w/h>=.35 and w/h<=1.2 then
+     local k=imageKey(o)
+     if validKey(k) then cards[#cards+1]={key=k,x=x,area=w*h} end
+    end
+   end
+  end
+ end
+ if not missed then learningMode.candidate="";learningMode.lastCommit="";return end
+ table.sort(cards,function(a,b)return a.area>b.area end)
+ local selected={}
+ for _,c in ipairs(cards) do
+  local overlap=false
+  for _,p in ipairs(selected) do if p.key==c.key or math.abs(p.x-c.x)<v.X*.085 then overlap=true;break end end
+  if not overlap then selected[#selected+1]=c end
+ end
+ if #selected~=4 then learningMode.candidate="";learningMode.notice="Reveal seen; waiting for exactly four distinct readable portrait IDs.";learningMode.render();return end
+ table.sort(selected,function(a,b)return a.x<b.x end)
+ if selected[1].x>v.X*.32 or selected[4].x<v.X*.68 then learningMode.candidate="";return end
+ for i=2,4 do if selected[i].x-selected[i-1].x<v.X*.12 then learningMode.candidate="";return end end
+ table.sort(labels,function(a,b)return a.score>b.score end)
+ local best=labels[1]
+ if not best then learningMode.candidate="";learningMode.notice="Four cards found, but no readable revealed title.";learningMode.render();return end
+ -- Ambiguous unrelated title-like labels are rejected instead of being guessed.
+ for i=2,#labels do
+  if labels[i].normalized~=best.normalized and (best.score<3 or best.score-labels[i].score<.2) then
+   learningMode.candidate="";learningMode.notice="Ambiguous reveal text; observation skipped.";learningMode.render();return
+  end
+ end
+ local keys={};for _,c in ipairs(selected) do keys[#keys+1]=c.key end
+ local sig=table.concat(keys,"|").."|"..best.normalized
+ local now=os.clock()
+ if sig~=learningMode.candidate then learningMode.candidate=sig;learningMode.stableAt=now;return end
+ if now-learningMode.stableAt<.35 or (sig==learningMode.lastCommit and now-learningMode.lastCommitAt<120) then return end
+ learningMode.lastCommit=sig;learningMode.lastCommitAt=now
+ local added,conflicted=0,0
+ for _,k in ipairs(keys) do
+  local e=learningMode.entries[k]
+  if not e and learningMode.count<20000 then
+   learningMode.entries[k]={anime=best.title,alternatives={}}
+   learningMode.count+=1;added+=1
+  elseif e and norm(e.anime)~=best.normalized then
+   local exists=false;for _,a in ipairs(e.alternatives) do if norm(a)==best.normalized then exists=true;break end end
+   if not exists and #e.alternatives<20 then e.alternatives[#e.alternatives+1]=best.title;conflicted+=1 end
+  end
+ end
+ learningMode.rounds+=1;learningMode.sessionRounds+=1;learningMode.sessionNew+=added
+ learningMode.dry=added==0 and learningMode.dry+1 or 0
+ learningMode.notice=("Observed: %s | +%d new | %d new conflicts\nManual Play Again after the game ends."):format(best.title,added,conflicted)
+ if learningMode.count>=20000 then learningMode.enabled=false;learningMode.notice=learningMode.notice.."\nCapacity reached; learning paused." end
+ learningMode.save();learningMode.render()
+end
+learningMode.load()
+text(pages.Learning,"Authorized solo practice only. Collects visible post-question reveals into a separate local database. No automatic answers or replay.",0,0,446,72,12,C.muted)
+learningMode.toggle=button(pages.Learning,"Learning: OFF",0,78,216,32,function()
+ if reviewBusy then learningMode.notice="Finish the pending recognition request first.";learningMode.render();return end
+ learningMode.enabled=not learningMode.enabled
+ learningMode.candidate="";learningMode.lastCommit=""
+ if learningMode.enabled then
+  autoMode.enabled=false;identifyNext=false;found={};activeAssets={};signature="";jointReview=nil
+  learningMode.notice="Watching for completed Characters questions with a MISSED marker. Start a permitted Solo Game manually."
+ else learningMode.notice="Learning paused. Existing recognition remains off until you enable it." end
+ learningMode.render()
+end)
+button(pages.Learning,"Save database",230,78,216,32,function() learningMode.save();learningMode.render() end)
+learningMode.info=results(pages.Learning,120,220)
+learningMode.render()
+
 local function scan()
  local v=viewport()
  local all=parent:GetDescendants()
@@ -1050,6 +1194,11 @@ local function scan()
   elseif o:IsA("TextLabel") or o:IsA("TextButton") then
    if words(o.Text)=="characters" and visibleRect(o) then isCharacters=true end
   end
+ end
+ if learningMode.enabled then
+  learningMode.observe(all,v,answer,isCharacters)
+  status.Text="LEARNING | "..learningMode.count.." portrait IDs | no recognition requests"
+  return
  end
  local nextFound={}
  if answer then
@@ -1254,7 +1403,7 @@ function connection.connect(url,token,saveRequested)
     relay.state="Deploy V14.4 AnimeTrace Worker first";relay.token="";return
    end
    relay.enabled=true
-   autoMode.allowed=data.automationAllowed==true;autoMode.enabled=autoMode.allowed;autoMode.stopReason=""
+   autoMode.allowed=data.automationAllowed==true;autoMode.enabled=autoMode.allowed and not learningMode.enabled;autoMode.stopReason=""
    if saveRequested and connection.remember then connection.save(url,token) end
    relayToken.PlaceholderText=connection.saved and "Saved token (not displayed)" or "Private ANIMEHUB_TOKEN"
    relay.state=data.gemini and "Relay connected | checking AnimeTrace..." or "Relay connected | Gemini key missing"

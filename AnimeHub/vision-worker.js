@@ -1,4 +1,4 @@
-// AnimeHub V14 AnimeTrace + Gemini text translation relay for authorized image identification.
+// AnimeHub V14.1 AnimeTrace + Gemini text translation relay for authorized image identification.
 // Deploy as a private Cloudflare Worker. Never commit actual secret values.
 const json=(obj,status=200)=>new Response(JSON.stringify(obj),{
  status,headers:{"Content-Type":"application/json","Cache-Control":"no-store"}});
@@ -78,21 +78,33 @@ function parseTrace(v){
  }
  return {candidates,uncertain:box.not_confident!==false||boxes.length>1,traceId:clean(v.trace_id,100)};
 }
+const traceErrors={17701:"Image too large",17702:"Service busy",17703:"Invalid request parameters",17704:"API under maintenance",17705:"Unsupported image format",17706:"Recognition could not complete",17707:"Service internal error",17708:"Too many characters in image",17722:"Image download failed",17728:"Usage limit reached",17731:"Service overloaded"};
 async function recognize(image,model){
- const start=Date.now();
- if(Date.now()<traceUntil)return {error:"AnimeTrace cooling down"};
+ const start=Date.now(),metrics={};
+ let stage="PNG encoding";
+ const fail=(error)=>({error,stage,metrics,ms:Date.now()-start});
+ if(Date.now()<traceUntil)return fail("AnimeTrace cooling down");
  try{
   const png=await pngData(image.width,image.height,image.rgb);
-  const bytes=Uint8Array.from(atob(png.split(",")[1]),c=>c.charCodeAt(0));
-  const form=new FormData();form.append("file",new Blob([bytes],{type:"image/png"}),"portrait.png");
-  form.append("is_multi","1");form.append("ai_detect","0");
-  if(model)form.append("model",model);
-  const r=await timedFetch(TRACE+"/v1/search",{method:"POST",body:form},10000);
+  metrics.encodeMs=Date.now()-start;
+  stage="AnimeTrace network";
+  const payload={base64:png.split(",")[1],is_multi:1,ai_detect:0};
+  if(model)payload.model=model;
+  const sent=Date.now();
+  const r=await timedFetch(TRACE+"/v1/search",{method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify(payload)},10000);
+  metrics.traceMs=Date.now()-sent;
   const code=Number(r.data?.code);
   if(r.status===429||[17728,17731,17702].includes(code)||r.status===503)traceUntil=Date.now()+60000;
-  if(!r.ok)return {error:"AnimeTrace HTTP "+r.status,ms:Date.now()-start};
-  return {...parseTrace(r.data),ms:Date.now()-start};
- }catch(e){return {error:e?.name==="AbortError"?"AnimeTrace timed out":"Image or AnimeTrace request failed",ms:Date.now()-start};}
+  stage="AnimeTrace response";
+  if(!r.ok)return fail("HTTP "+r.status+(traceErrors[code]?" / "+traceErrors[code]:""));
+  if(!r.data)return fail("Non-JSON response (HTTP "+r.status+")");
+  const parsed=parseTrace(r.data);
+  if(parsed.error)return fail(parsed.error+(traceErrors[code]?": "+traceErrors[code]:""));
+  return {...parsed,metrics,ms:Date.now()-start};
+ }catch(e){
+  let message=e?.name==="AbortError"?"Request timed out":String(e?.message||"Unknown error").replace(/https?:\/\/\S+/g,"[URL]").slice(0,140);
+  return fail(message);
+ }
 }
 const pairKey=p=>JSON.stringify([p.anime,p.character]);
 const str={type:"STRING"};
@@ -135,7 +147,7 @@ export default {
   const path=new URL(req.url).pathname;
   if(!env.ANIMEHUB_TOKEN||env.ANIMEHUB_TOKEN.length<24)return json({error:"ANIMEHUB_TOKEN secret not configured"},503);
   if(!equal(req.headers.get("Authorization"),"Bearer "+env.ANIMEHUB_TOKEN))return json({error:"Unauthorized"},401);
-  if(path==="/health"&&req.method==="GET")return json({ok:true,provider:"animetrace",version:14,gemini:!!env.GEMINI_API_KEY,model:GEMINI});
+  if(path==="/health"&&req.method==="GET")return json({ok:true,provider:"animetrace",version:14,revision:1,gemini:!!env.GEMINI_API_KEY,model:GEMINI});
   if(!["/recognize","/translate"].includes(path)||req.method!=="POST")return json({error:"Not found"},404);
   if(Date.now()-windowStart>=60000){windowStart=Date.now();traceCount=0;textCount=0;}
   try{
@@ -158,7 +170,7 @@ export default {
    const model=await defaultModel(),started=Date.now(),results=[];
    // At most two simultaneous lookups for a single explicit user query; no automatic retries.
    for(let i=0;i<images.length;i+=2)results.push(...await Promise.all(images.slice(i,i+2).map(p=>recognize(p,model))));
-   console.log(JSON.stringify({stage:"animetrace",count:images.length,ms:Date.now()-started,matched:results.filter(x=>x.candidates?.length).length}));
+   console.log(JSON.stringify({stage:"animetrace",count:images.length,ms:Date.now()-started,matched:results.filter(x=>x.candidates?.length).length,errors:results.filter(x=>x.error).map(x=>({stage:x.stage,error:x.error,ms:x.ms})),timings:results.map(x=>x.metrics||{})}));
    return json({provider:"animetrace",results,ms:Date.now()-started});
   }catch{return json({error:"Invalid request"},400);}
  }

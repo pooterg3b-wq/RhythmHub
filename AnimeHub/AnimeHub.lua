@@ -1,4 +1,4 @@
--- AnimeHub V15.0 EXPERIMENTAL | local post-question learning for authorized solo practice.
+-- AnimeHub V15.1 EXPERIMENTAL | local post-question learning for authorized solo practice.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -79,7 +79,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V15.0",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V15.1",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -521,6 +521,95 @@ function learningMode.lookup(k)
  return nil
 end
 learningMode.tierTargets={easy=57,medium=49,hard=29,otaku=28}
+learningMode.index={counts={easy=52,medium=20,hard=4,otaku=0},file="AnimeHub_IndexProgress_V151.json",source="Initial counts supplied by player",candidate="",stableAt=0,writable=true}
+function learningMode.indexLoad()
+ local p=learningMode.index
+ if type(readfile)~="function" or type(writefile)~="function" then p.writable=false;p.source=p.source.." (session only)";return end
+ local ok,raw=pcall(readfile,p.file)
+ if not ok then
+  if type(isfile)=="function" then local checked,exists=pcall(isfile,p.file);if not checked or exists then p.writable=false;p.source=p.source.." (existing file unreadable)" end end
+  return
+ end
+ if type(raw)~="string" or #raw>16000 then p.writable=false;return end
+ local parsed,data=pcall(function()return Http:JSONDecode(raw)end)
+ if not parsed or type(data)~="table" or data.version~=1 or type(data.counts)~="table" then p.writable=false;return end
+ for t,max in pairs(learningMode.tierTargets) do
+  local n=data.counts[t]
+  if type(n)~="number" or n<0 or n>max or n%1~=0 then p.writable=false;return end
+ end
+ p.counts=data.counts;p.source="Last saved game Index snapshot"
+end
+function learningMode.indexSave()
+ local p=learningMode.index
+ if not p.writable then return false end
+ local ok=pcall(function()
+  local raw=Http:JSONEncode({version=1,counts=p.counts})
+  writefile(p.file,raw);assert(readfile(p.file)==raw,"Index readback mismatch")
+ end)
+ return ok
+end
+function learningMode.indexObserve(all)
+ local p=learningMode.index
+ local labels,heading={},false
+ for _,o in ipairs(all) do
+  if (o:IsA("TextLabel") or o:IsA("TextButton")) and o.TextTransparency<.95 and visibleRect(o) then
+   local s=tostring(o.Text or "")
+   local w=words(s)
+   if w=="index" or w=="anime index" or w=="anime series index" then heading=true end
+   labels[#labels+1]={o=o,s=s,w=w}
+  end
+ end
+ if not heading then p.candidate="";return end
+ local observed,ambiguous={},false
+ local function accept(t,n,d)
+  n,d=tonumber(n),tonumber(d)
+  if d~=learningMode.tierTargets[t] or not n or n<0 or n>d or n%1~=0 then return end
+  if observed[t]~=nil and observed[t]~=n then ambiguous=true else observed[t]=n end
+ end
+ for _,a in ipairs(labels) do
+  for t in pairs(learningMode.tierTargets) do
+   if hasPhrase(a.w,t) then
+    for n,d in a.s:gmatch("(%d+)%s*/%s*(%d+)") do accept(t,n,d) end
+    if a.w==t then
+     local scope=a.o.Parent
+     for depth=1,3 do
+      if not scope or scope==parent or scope:IsA("ScreenGui") then break end
+      local tierSet,ratios={},{}
+      for _,b in ipairs(labels) do
+       if b.o:IsDescendantOf(scope) then
+        for other in pairs(learningMode.tierTargets) do if hasPhrase(b.w,other) then tierSet[other]=true end end
+        for n,d in b.s:gmatch("(%d+)%s*/%s*(%d+)") do ratios[n.."/"..d]={n,d} end
+       end
+      end
+      local tc,rc=0,0;local ratio
+      for _ in pairs(tierSet) do tc+=1 end
+      for _,x in pairs(ratios) do rc+=1;ratio=x end
+      if tc>1 then break end
+      if tc==1 and tierSet[t] and rc==1 then accept(t,ratio[1],ratio[2]);break end
+      scope=scope.Parent
+     end
+    end
+   end
+  end
+ end
+ if ambiguous then p.candidate="";return end
+ local sig={}
+ for _,t in ipairs({"easy","medium","hard","otaku"}) do
+  if observed[t]==nil then p.candidate="";return end
+  sig[#sig+1]=t..":"..observed[t]
+ end
+ sig=table.concat(sig,"|")
+ if sig~=p.candidate then p.candidate=sig;p.stableAt=os.clock();return end
+ if os.clock()-p.stableAt<.35 then return end
+ local changed=false
+ for t,n in pairs(observed) do if p.counts[t]~=n then changed=true end end
+ if changed or not p.synced then
+  p.counts=observed;p.synced=true
+  local saved=learningMode.indexSave()
+  p.source=saved and "Synced from visible game Index; saved" or "Synced from visible game Index; session only"
+  learningMode.render()
+ end
+end
 learningMode.replay={armed=false,attempted=false,state="Replay test off",readyAt=nil}
 function learningMode.privateSolo()
  local ok,privateId,owner=pcall(function() return game.PrivateServerId,game.PrivateServerOwnerId end)
@@ -1118,7 +1207,13 @@ function learningMode.render()
  if learningMode.autoToggle then learningMode.autoToggle.Text=learningMode.enabled and "Learning: ON" or "Learning: OFF" end
  if learningMode.replayButton then learningMode.replayButton.Text=learningMode.replay.armed and "Cancel replay test" or "Arm one replay" end
  if learningMode.replayLabel then learningMode.replayLabel.Text=learningMode.replay.state end
- learningMode.info.Text=("Saved portrait IDs: %d | Series observed: %d\nQuestions observed: %d | New this session: %d\nConflicting IDs: %d | No-new streak: %d\n%s\n\n%s"):format(learningMode.count,titleCount,learningMode.rounds,learningMode.sessionNew,conflicts,learningMode.dry,learningMode.storage,learningMode.notice).."\n\nSeries coverage: "..coverage.."\nUnclassified legacy portrait IDs: "..tierUnknown
+ local idx,total,goal={},0,0
+ for _,t in ipairs({"easy","medium","hard","otaku"}) do
+  local n=learningMode.index.counts[t];local target=learningMode.tierTargets[t]
+  total+=n;goal+=target
+  idx[#idx+1]=t:gsub("^%l",string.upper)..": "..n.."/"..target
+ end
+ learningMode.info.Text=("Game Index: %d/%d series (%.1f%%)\n%s\n%s\nOpen the game Index to refresh.\n\n"):format(total,goal,100*total/goal,table.concat(idx," | "),learningMode.index.source)..("Saved portrait IDs: %d | Series observed: %d\nQuestions observed: %d | New this session: %d\nConflicting IDs: %d | No-new streak: %d\n%s\n\n%s"):format(learningMode.count,titleCount,learningMode.rounds,learningMode.sessionNew,conflicts,learningMode.dry,learningMode.storage,learningMode.notice).."\n\nLearned database series (tier-tagged): "..coverage.."\nUnclassified legacy portrait IDs: "..tierUnknown
 end
 function learningMode.diagnostic(message,remember)
  if remember then learningMode.lastDiagnostic=message end
@@ -1215,6 +1310,7 @@ function learningMode.observe(all,v,answer,isCharacters,difficulty)
  learningMode.save();learningMode.render();learningMode.diagnostic(("Accepted reveal: %d new portrait IDs"):format(added),true)
 end
 learningMode.load()
+learningMode.indexLoad()
 if not learningMode.canWrite then learningMode.enabled=false end
 function learningMode.toggleAction()
  learningMode.enabled=not learningMode.enabled
@@ -1293,6 +1389,7 @@ learningMode.render()
 local function scan()
  local v=viewport()
  local all=parent:GetDescendants()
+ learningMode.indexObserve(all)
  local answer=nil
  local isCharacters=false
  local finalResults,completed,difficulty=false,false,nil

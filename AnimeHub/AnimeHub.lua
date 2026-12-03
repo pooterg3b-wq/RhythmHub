@@ -1,4 +1,4 @@
--- AnimeHub V13 | Cloudflare vision | reference and authorized practice clue watcher.
+-- AnimeHub V14 | Cloudflare vision | reference and authorized practice clue watcher.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -79,7 +79,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V13",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V14",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -513,6 +513,32 @@ local visualProgress={}
 local portraitPayloads={}
 local jointReview=nil
 local reviewBusy=false
+local translationFile="AnimeHub_English_V14.json"
+local translations={}
+local function pairKey(p) return p.anime.."\t"..p.character end
+local function validPair(p) return type(p)=="table" and type(p.anime)=="string" and #p.anime>0 and #p.anime<=600 and type(p.character)=="string" and #p.character>0 and #p.character<=480 end
+do
+ if type(readfile)=="function" then
+  local ok,raw=pcall(readfile,translationFile)
+  if ok and type(raw)=="string" and #raw<=1000000 then
+   local decoded,list=pcall(function()return Http:JSONDecode(raw)end)
+   if decoded and type(list)=="table" then
+    for i,p in ipairs(list) do
+     if i>1500 then break end
+     if validPair(p) and validPair(p.source) then translations[pairKey(p.source)]=p end
+    end
+   end
+  end
+ end
+end
+local function persistTranslations()
+ if type(writefile)~="function" then return end
+ pcall(function()
+  local list={}
+  for _,p in pairs(translations) do if #list>=1500 then break end;list[#list+1]=p end
+  writefile(translationFile,Http:JSONEncode(list))
+ end)
+end
 local function stage(f,msg) local p=visualProgress[f.key];if p then p.message=msg end end
 -- Private session configuration. No credentials are written to GitHub or disk.
 local relay={url="",token="",enabled=false,generation=0,used=0,limit=100,state="AI relay not configured"}
@@ -558,177 +584,6 @@ local function encodeRGB(pixels,W,H,x0,y0,w,h)
  end
  return {width=outW,height=outH,rgb=table.concat(rows)}
 end
-local function onlineIdentify(f,pixels,W,H,x,y,w,h)
- if not relay.enabled then return nil end
- if relay.used>=relay.limit then return {state="AI session limit reached"} end
- if not activeAssets[f.assetId] then return {state="Clue no longer visible"} end
- local generation=relay.generation
- stage(f,"Encoding image")
- local payload=encodeRGB(pixels,W,H,x,y,w,h)
- portraitPayloads[f.key]=payload
- if not alive or not relay.enabled or generation~=relay.generation or not activeAssets[f.assetId] then return {state="AI request cancelled"} end
- relay.used+=1
- stage(f,"Waiting for vision AI")
- local started=os.clock()
- local data,err=relayRequest("/identify","POST",payload)
- local elapsed=os.clock()-started
- if generation~=relay.generation then return {state="AI configuration changed"} end
- if not data then
-  if tostring(err):find("Cloudflare quota",1,true) or tostring(err):find("current plan",1,true) then relay.enabled=false;relay.generation+=1 end
-  relay.state="AI: "..tostring(err)
-  return {state=tostring(err):sub(1,90)}
- end
- local timing=string.format("%.1fs",elapsed)
- local aiMs=type(data.metrics)=="table" and tonumber(data.metrics.aiMs)
- if aiMs then timing=timing.." / AI "..string.format("%.1fs",aiMs/1000) end
- local provider=data.provider=="gemini" and "Gemini" or data.provider=="gemini+cloudflare" and "Gemini + CF" or "Cloudflare"
- relay.state=provider..": "..timing.." | "..tostring(data.certainty)
- local anime=type(data.anime)=="string" and trim(data.anime) or ""
- local character=type(data.character)=="string" and trim(data.character) or ""
- -- Normalize known title variants; detect clear name/series contradictions.
- -- A missing entry is not proof the AI is wrong, because the catalog is incomplete.
- local named=words(character)
- local titleWords=words(anime)
- local knownTitles,seenTitles={},{}
- local canonical=nil
- for _,entry in ipairs(entries) do
-  for _,alias in ipairs(entry.titles) do if alias==titleWords then canonical=entry.title;break end end
-  if named~="" then
-   for _,ce in ipairs(entry.characters) do
-    for _,variant in ipairs(ce.variants) do
-     if variant==named and not seenTitles[entry.title] then
-      seenTitles[entry.title]=true;knownTitles[#knownTitles+1]=entry.title
-     end
-    end
-   end
-  end
- end
- if canonical then anime=canonical end
- local verifiedTitle=knownTitles[1] and #knownTitles==1 and canonical==knownTitles[1]
- local bundled=canonical~=nil
- if #knownTitles==1 and canonical and knownTitles[1]~=canonical then
-  return {state="AI name/title conflict",diagnostic=character.." / "..anime}
- end
- if anime=="" or (data.certainty~="high" and data.certainty~="medium") then
-  local alt={}
-  if type(data.alternatives)=="table" then for _,a in ipairs(data.alternatives) do if type(a)=="table" and type(a.anime)=="string" and a.anime~="" and #alt<2 then alt[#alt+1]=a.anime end end end
-  return {state="AI uncertain ("..timing..")",diagnostic=tostring(data.reason or ""):sub(1,140),alternatives=alt}
- end
- return {state="AI vision | "..data.certainty.." certainty",match={
-  anime=anime,character=character~="" and character or nil,
-  score=verifiedTitle and 55 or (bundled and 35 or 20),source="AI vision",provider=provider,certainty=data.certainty,reason=data.reason,alternatives=data.alternatives,agreement=data.agreement,timing=timing,knownPair=verifiedTitle}}
-end
-local function visualMatch(f)
- local img
- local ok,answer=pcall(function()
-  -- Roblox enforces asset ownership/sharing and editable-image permissions.
-  stage(f,"Reading image")
-  img=AssetService:CreateEditableImageAsync(Content.fromUri("rbxassetid://"..f.assetId))
-  if not img then return {state="Pixel API unavailable"} end
-  local size=img.Size
-  local W,H=math.floor(size.X),math.floor(size.Y)
-  if W<16 or H<16 or W*H>1048576 then return {state="Unsupported image size"} end
-  local pixels=img:ReadPixelsBuffer(Vector2.zero,size)
-  local x0,y0,w,h=0,0,W,H
-  if f.size.X>0 and f.size.Y>0 then
-   x0=math.clamp(f.offset.X,0,W-1);y0=math.clamp(f.offset.Y,0,H-1)
-   w=math.min(f.size.X,W-x0);h=math.min(f.size.Y,H-y0)
-  end
-  if w<16 or h<16 then return {state="Unsupported image crop"} end
-  -- Send only the image crop, not the surrounding game UI or user information.
-  local ai=onlineIdentify(f,pixels,W,H,x0,y0,w,h)
-  if ai then return ai end
-  local bestByRef={}
-  local function compare(x,y,cw,ch,inset)
-   x+=cw*inset;y+=ch*inset;cw*=1-2*inset;ch*=1-2*inset
-   local v={}
-   for row=0,7 do for col=0,7 do
-    local red,green,blue,n=0,0,0,0
-    for sy=0,4 do for sx=0,4 do
-     local px=math.clamp(math.floor(x+cw*(col+(sx+.5)/5)/8),0,W-1)
-     local py=math.clamp(math.floor(y+ch*(row+(sy+.5)/5)/8),0,H-1)
-     local p=(py*W+px)*4
-     if buffer.readu8(pixels,p+3)>128 then
-      red+=buffer.readu8(pixels,p);green+=buffer.readu8(pixels,p+1);blue+=buffer.readu8(pixels,p+2);n+=1
-     end
-    end end
-    if n==0 then return end
-    v[#v+1]=red/n/17;v[#v+1]=green/n/17;v[#v+1]=blue/n/17
-   end end
-   for i,ref in ipairs(refs) do
-    local sum=0;for j=1,192 do sum+=math.abs(v[j]-ref.values[j]) end
-    local distance=sum/192
-    bestByRef[i]=math.min(bestByRef[i] or math.huge,distance)
-   end
-  end
-  compare(x0,y0,w,h,0.03);compare(x0,y0,w,h,0)
-  local target=f.aspect or 0.67
-  local cw,ch=w,h
-  if w/h>target then cw=h*target else ch=w/target end
-  compare(x0+(w-cw)/2,y0+(h-ch)/2,cw,ch,0.03)
-  compare(x0+(w-cw)/2,y0+(h-ch)/2,cw,ch,0)
-  local ranked={}
-  for i,d in pairs(bestByRef) do ranked[#ranked+1]={ref=refs[i],d=d} end
-  table.sort(ranked,function(a,b)return a.d<b.d end)
-  local first=ranked[1]
-  if not first then return {state="No readable pixels"} end
-  local other=math.huge;local otherChar=math.huge
-  for _,a in ipairs(ranked) do
-   if a.ref.anime~=first.ref.anime then other=math.min(other,a.d) end
-   if a.ref.character~=first.ref.character then otherChar=math.min(otherChar,a.d) end
-  end
-  -- Conservative threshold. Similar colors are not proof of identity.
-  if first.d<=1.15 and other-first.d>=0.50 then
-   return {state="Reference image match",match={anime=first.ref.anime,character=otherChar-first.d>=0.40 and first.ref.character or nil,score=32,source="Screenshot reference"}}
-  end
-  return {state="No visual reference match"}
- end)
- if img then pcall(function()img:Destroy()end) end
- if ok then return answer end
- return {state="Pixel access denied/unavailable",diagnostic=tostring(answer):sub(1,180)}
-end
-local function queueVisual(f)
- if confirmed[f.key] then return end
- if not f.assetId or visualCache[f.key] or visualPending[f.key] or visualQueued[f.key] or #visualQueue>=8 then return end
- visualQueued[f.key]=true;visualQueue[#visualQueue+1]=f
-end
-local function imageWorker()
- while alive do
-  local f=table.remove(visualQueue,1)
-  if f then
-   visualQueued[f.key]=nil
-   if activeAssets[f.assetId] then
-    visualPending[f.key]=true
-    visualProgress[f.key]={at=os.clock(),message="Reading image"}
-    local generation=relay.generation
-    local ok,match=pcall(visualMatch,f)
-    if generation==relay.generation then
-     visualCache[f.key]=ok and match or {state="Processing error",diagnostic=tostring(match):sub(1,100)}
-    end
-    visualPending[f.key]=nil
-    visualProgress[f.key]=nil
-    task.wait(.2)
-   end
-  else task.wait(.15) end
- end
-end
--- Bound concurrency to two independent requests. A slow request does not
--- block the other worker. Do not spawn duplicate retries for in-flight work.
-task.spawn(imageWorker)
-task.spawn(imageWorker)
-local function progressText(f)
- local v=visualCache[f.key]
- if v then return v.state..(v.diagnostic and ("\n"..v.diagnostic:sub(1,48)) or "") end
- local p=visualProgress[f.key]
- if p then
-  local age=math.floor(os.clock()-p.at)
-  return p.message.."\n"..age.."s"..(age>=30 and " (slow)" or "")
- end
- if visualQueued[f.key] then return "Queued for image processing" end
- return "Waiting for image"
-end
--- Independent, user-requested joint review for a visible practice image set.
--- Reuse only current readable pixels; never inspect hidden cards or auto-submit.
 local function captureReviewImage(f)
  if portraitPayloads[f.key] then return portraitPayloads[f.key] end
  local img
@@ -752,54 +607,82 @@ local function captureReviewImage(f)
 end
 local function compareVisible()
  if reviewBusy then return end
- if not relay.enabled or not watching or #found<2 or relay.used>=relay.limit then
-  jointReview={signature=signature,message="Review needs AI connected, 2+ visible cards and remaining quota."}
-  return
- end
- if jointReview and jointReview.signature==signature and jointReview.completed then
-  local j=jointReview
-  asset.Text="";answer.Text="";charField.Text=""
-  refreshLibrary("Joint review (unverified)\nAnime: "..(j.anime or "Unknown").."\nCharacters: "..(j.names or "").."\nEvidence: "..tostring(j.message)..(j.alternatives and j.alternatives~="" and ("\nAlternatives: "..j.alternatives) or ""))
-  show("Clues")
-  return
+ if not relay.enabled or not watching or #found<1 then
+  jointReview={signature=signature,message="Connect relay and select a visible practice question."};return
  end
  local snapshot=table.clone(found)
  local group=signature
  local generation=relay.generation
+ local function current() return alive and relay.enabled and watching and signature==group and generation==relay.generation end
  reviewBusy=true
- jointReview={signature=group,message="Preparing joint portrait review..."}
+ jointReview={signature=group,message="Preparing selected portraits..."}
  task.spawn(function()
   local ok,err=pcall(function()
-   local images={}
+   local images,keys={},{}
    for _,f in ipairs(snapshot) do
-    if not alive or not relay.enabled or not watching or signature~=group or generation~=relay.generation then return end
-    if f.assetId then local p=captureReviewImage(f);if p then images[#images+1]=p end end
+    if not current() then return end
+    if f.assetId and not confirmed[f.key] and not (visualCache[f.key] and visualCache[f.key].trace) then
+     local p=captureReviewImage(f)
+     if p then images[#images+1]=p;keys[#keys+1]=f.key
+     else visualCache[f.key]={state="Image pixels unavailable"} end
+    end
    end
-   if not alive or not relay.enabled or not watching or signature~=group or generation~=relay.generation then return end
-   if #images<2 then jointReview={signature=group,message="Fewer than two readable portraits."};return end
-   if relay.used>=relay.limit then jointReview={signature=group,message="Session AI request limit reached."};return end
-   relay.used+=1
-   jointReview={signature=group,message="Gemini comparing "..#images.." portraits..."}
-   local data,problem=relayRequest("/compare","POST",{images=images})
-   if not alive or not relay.enabled or not watching or signature~=group or generation~=relay.generation then return end
-   if not data then jointReview={signature=group,message="Joint review: "..tostring(problem)};return end
-   local anime=type(data.anime)=="string" and trim(data.anime) or ""
-   local evidence=type(data.evidence)=="string" and data.evidence or ""
-   local alt={}
-   if type(data.alternatives)=="table" then for _,a in ipairs(data.alternatives) do if type(a)=="table" and type(a.anime)=="string" and a.anime~="" and #alt<2 then alt[#alt+1]=a.anime end end end
-   local plausible=anime~="" and (data.certainty=="high" or data.certainty=="medium")
-   local canonical=exactTitle(anime);if canonical then anime=canonical.title end
-   jointReview={signature=group,completed=true,anime=plausible and anime or nil,
-    message=plausible and evidence or ("No shared series: "..(evidence~="" and evidence or "uncertain")),
-    alternatives=table.concat(alt," / "),names=type(data.character)=="string" and data.character or ""}
+   if not current() then return end
+   if #images>0 then
+    if relay.used+#images>relay.limit then jointReview={signature=group,message="Session recognition limit reached."};return end
+    relay.used+=#images
+    jointReview={signature=group,message="AnimeTrace identifying "..#images.." portraits..."}
+    local data,problem=relayRequest("/recognize","POST",{images=images})
+    if not current() then return end
+    if not data or type(data.results)~="table" then jointReview={signature=group,message="Recognition: "..tostring(problem or "invalid reply")};return end
+    for i,k in ipairs(keys) do
+     local v=data.results[i]
+     if type(v)=="table" and type(v.candidates)=="table" then
+      local list={}
+      for _,p in ipairs(v.candidates) do if validPair(p) and #list<3 then list[#list+1]={anime=p.anime,character=p.character} end end
+      visualCache[k]={trace=true,raw=list,uncertain=v.uncertain~=false,state=#list>0 and "AnimeTrace match" or "No character detected",timing=tonumber(v.ms)}
+     else visualCache[k]={state=type(v)=="table" and tostring(v.error or "No result") or "No result"} end
+    end
+   end
+   local missing,seen={},{}
+   local function rebuild()
+    for _,f in ipairs(snapshot) do
+     local v=visualCache[f.key]
+     if v and v.trace then
+      v.matches={}
+      for i,p in ipairs(v.raw) do
+       local t=translations[pairKey(p)]
+       local m={anime=t and t.anime or p.anime,character=t and t.character or p.character,originalAnime=p.anime,originalCharacter=p.character,translated=t~=nil,score=i==1 and 45 or 15,source="AnimeTrace",certainty=(v.uncertain or i>1) and "low" or "medium",provider="AnimeTrace",rank=i}
+       v.matches[#v.matches+1]=m
+       if not t and not seen[pairKey(p)] and #missing<12 then seen[pairKey(p)]=true;missing[#missing+1]=p end
+      end
+     end
+    end
+   end
+   rebuild()
+   local warning=""
+   if #missing>0 then
+    jointReview={signature=group,message="AnimeTrace finished; translating "..#missing.." names..."}
+    local data,problem=relayRequest("/translate","POST",{pairs=missing})
+    if not current() then return end
+    if data and type(data.translations)=="table" then
+     for _,t in ipairs(data.translations) do
+      if validPair(t) and validPair(t.source) and seen[pairKey(t.source)] then translations[pairKey(t.source)]=t end
+     end
+     persistTranslations()
+     warning=type(data.warning)=="string" and data.warning or ""
+    else warning="Translation unavailable: "..tostring(problem or "invalid reply") end
+    rebuild()
+   end
+   jointReview={signature=group,completed=true,message=warning~="" and warning or "Recognition finished. Click a portrait for original names and alternatives."}
   end)
-  if not ok and signature==group then jointReview={signature=group,message="Review failed: "..tostring(err):sub(1,90)} end
+  if not ok and current() then jointReview={signature=group,message="Review failed: "..tostring(err):sub(1,100)} end
   reviewBusy=false
  end)
 end
 local result=text(auto,"Waiting for a visible practice question...",0,75,446,54,17,C.white)
-text(auto,"VISUAL EVIDENCE / NO TITLE HINTS",0,0,290,20,11,C.muted)
-button(auto,"Compare cards",302,0,144,24,compareVisible)
+text(auto,"ANIMETRACE / ENGLISH NAMES",0,0,290,20,11,C.muted)
+button(auto,"Identify cards",302,0,144,24,compareVisible)
 local monitorBtn
 local panels={}
 for i=1,4 do
@@ -820,17 +703,12 @@ for i=1,4 do
   answer.Text=known and known.anime or ""
   charField.Text=known and known.character or ""
   local v=visualCache[f.key]
-  local m=v and v.match
   local detail=""
-  if m and m.reason then detail="\nAI evidence: "..tostring(m.reason):sub(1,300) end
-  if m and type(m.alternatives)=="table" then
-   local alt={}
-   for _,a in ipairs(m.alternatives) do if type(a)=="table" and type(a.anime)=="string" and #alt<2 then alt[#alt+1]=tostring(a.character or "").." / "..a.anime end end
-   if #alt>0 then detail=detail.."\nLookalikes: "..table.concat(alt,"; ") end
-  elseif v and v.diagnostic then
-   detail="\n"..v.diagnostic
-   if type(v.alternatives)=="table" and #v.alternatives>0 then detail=detail.."\nPossible series: "..table.concat(v.alternatives," / ") end
-  end
+  if v and v.matches then
+   for j,m in ipairs(v.matches) do
+    detail=detail.."\n"..j..". "..m.character.." / "..m.anime..(m.translated and "" or " (original; translation pending)").."\nOriginal: "..m.originalCharacter.." / "..m.originalAnime
+   end
+  elseif v then detail="\n"..tostring(v.state) end
   refreshLibrary("Selected image "..index..". Enter only a verified answer."..detail)
   show("Clues")
  end)
@@ -841,14 +719,12 @@ local amber=Color3.fromRGB(245,201,110)
 local function candidates(f)
  local verified=confirmed[f.key]
  if verified then return {{anime=verified.anime,character=verified.character~="" and verified.character or nil,score=100,source="Confirmed reference",verified=true}} end
- local label=labels[f.key]
- if type(label)=="table" and label.anime then return {{anime=label.anime,character=label.character,score=35,source="Saved reference"}} end
- if type(memory[f.key])=="string" then return {{anime=memory[f.key],score=30,source="Saved reference"}} end
- local e=f.assetId and cache[f.assetId]
- if e and e.matches[1] and e.matches[1].source=="Recorded reference" then return e.matches end
  local v=visualCache[f.key]
- if v and v.match then return {v.match} end
- return e and e.matches or {}
+ return v and v.matches or {}
+end
+local function progressText(f)
+ local v=visualCache[f.key]
+ return v and v.state or "Click Identify cards"
 end
 local function update()
  local votes={}
@@ -869,13 +745,14 @@ local function update()
     -- Multiple plausible candidates can corroborate each other across cards.
     local counted={}
     for _,m in ipairs(list) do
-     local k=norm(m.anime)
+     local k=m.translated or m.verified
+      k=k and norm(m.anime) or m.anime
      if k~="" and not counted[k] and m.score>=math.max(5,top.score-3) then
       counted[k]=true
       local v=votes[k] or {anime=m.anime,score=0,clues=0,confirmed=0,pairs=0}
       v.score+=m.score;v.clues+=1
       if m.verified then v.confirmed+=1 end
-      if m.knownPair then v.pairs+=1 end
+      if m.source=="AnimeTrace" and m.certainty~="low" and m.translated then v.pairs+=1 end
       votes[k]=v
      end
     end
@@ -890,7 +767,7 @@ local function update()
  if #found==0 then
   result.Text=watching and "Waiting for a visible practice question..." or "Watcher paused."
   result.TextColor3=C.white
-  extra.Text="All four clues update automatically."
+  extra.Text="Choose Identify cards to make a personal recognition query."
  elseif ranked[1] then
   local first,second=ranked[1],ranked[2]
   local conflict=second and first.confirmed==second.confirmed and first.clues==second.clues
@@ -902,29 +779,20 @@ local function update()
  else
   result.TextColor3=amber
   result.Text="Unknown anime | "..#found.." visible clue(s)"
-  extra.Text="No reliable match | "..relay.state.."\nQueued: "..#visualQueue.." | Processing: "..(function() local n=0;for _ in pairs(visualPending) do n+=1 end;return n end)()
+  extra.Text="No reliable match | "..relay.state.."\nClick Identify cards to query AnimeTrace."
  end
- if jointReview and jointReview.signature==signature and #found>=2 then
-  local j=jointReview
-  if j.anime and not (ranked[1] and ranked[1].confirmed>0) then
-   result.Text="Joint estimate: "..j.anime
-   result.TextColor3=amber
-  end
-  if j.completed then
-   local names=j.names and j.names~="" and (j.names:sub(1,120).."\n") or ""
-   extra.Text=names..tostring(j.message):sub(1,120).."\nCompare cards again for details."
-  else extra.Text=tostring(j.message):sub(1,180) end
+ if jointReview and jointReview.signature==signature and #found>=1 then
+  extra.Text=tostring(jointReview.message):sub(1,220)
  end
 end
 monitorBtn=button(auto,"Pause watcher",0,30,216,32,function()
  watching=not watching;monitorBtn.Text=watching and "Pause watcher" or "Resume watcher"
  if not watching then found={};activeAssets={};signature="";update();status.Text="AUTO | paused" end
 end)
-button(auto,"Retry unknowns",230,30,216,32,function()
- for k,e in pairs(cache) do if not e.ok then cache[k]=nil end end
- for k,e in pairs(visualCache) do if not e.match then visualCache[k]=nil end end
+button(auto,"Clear current matches",230,30,216,32,function()
+ if reviewBusy then return end
+ for _,f in ipairs(found) do visualCache[f.key]=nil end
  jointReview=nil
- signature=""
 end)
 local function scan()
  local v=viewport()
@@ -982,7 +850,7 @@ local function scan()
   -- Discard queued lookups from the previous question, but keep completed cache entries.
   local keep={};for _,n in ipairs(queue) do if activeAssets[n] then keep[#keep+1]=n else queued[n]=nil end end;queue=keep
  end
- for _,f in ipairs(unique) do queueAsset(f.assetId);queueVisual(f) end
+ -- Recognition is only initiated by the user through Identify cards.
  found=unique
  update()
  if not answer then status.Text="AUTO | waiting for the anime answer box"
@@ -1040,7 +908,7 @@ local relayURL=field(settings,"HTTPS vision relay URL",0,164,446,32)
 local relayToken=field(settings,"Private ANIMEHUB_TOKEN",0,202,446,32)
 local relayLabel=text(settings,relay.state,0,274,446,68,12,C.muted)
 local connectBtn
-connectBtn=button(settings,"Connect AI vision",0,240,216,29,function()
+connectBtn=button(settings,"Connect AnimeTrace",0,240,216,29,function()
  if relay.enabled then relay.state="AI already connected";return end
  local url=trim(relayURL.Text):gsub("/+$","")
  local token=trim(relayToken.Text)
@@ -1054,16 +922,16 @@ connectBtn=button(settings,"Connect AI vision",0,240,216,29,function()
   local data,err=relayRequest("/health","GET")
   if not alive or generation~=relay.generation then return end
   if not data or not data.ok then relay.state="Connection failed: "..tostring(err or "invalid response");relay.token="";return end
-  if data.provider~="dual" or data.version~=13 then relay.state="Deploy V13 dual-provider Worker first";relay.token="";return end
+  if data.provider~="animetrace" or data.version~=14 then relay.state="Deploy V14 AnimeTrace Worker first";relay.token="";return end
   relay.enabled=true
-  relay.state=data.gemini and "Gemini connected | Cloudflare backup" or "Gemini key missing | Cloudflare only"
+  relay.state=data.gemini and "AnimeTrace + English translation ready" or "AnimeTrace ready | Gemini key missing"
   table.clear(visualCache);signature=""
  end)
 end)
 button(settings,"Disconnect AI",230,240,216,29,function()
  relay.enabled=false;relay.generation+=1;relay.token="";relay.state="AI disconnected";table.clear(visualCache);signature=""
 end)
-task.spawn(function() while alive do relayLabel.Text=relay.state.."\nOnly readable clue pixels are sent. Session limit: "..relay.used.."/"..relay.limit.." vision requests (both accounts must stay free).";task.wait(.5) end end)
+task.spawn(function() while alive do relayLabel.Text=relay.state.."\nOnly readable clue pixels are sent. Session limit: "..relay.used.."/"..relay.limit.." portrait queries (keep providers free).";task.wait(.5) end end)
 bind(UIS.InputBegan,function(i)
  if i.UserInputType~=Enum.UserInputType.Keyboard or UIS:GetFocusedTextBox() then return end
  if rebinding then if i.KeyCode~=Enum.KeyCode.Escape and i.KeyCode~=Enum.KeyCode.Unknown then key=i.KeyCode end;rebinding=false;keyBtn.Text="Menu key: "..key.Name;return end

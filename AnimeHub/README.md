@@ -1,23 +1,21 @@
-# AnimeHub V13 — Visual evidence and lookalike comparison (authorized practice)
+# AnimeHub V14 — AnimeTrace recognition and English names (authorized practice)
 
-## Upgrade from V12.1
-1. Keep your Google API project on the Free tier (billing disabled) and Cloudflare Workers on Free. The code cannot verify plan status.
-2. Replace the entire code in your existing Cloudflare Worker editor with vision-worker.js from this directory and deploy. Keep ANIMEHUB_TOKEN, GEMINI_API_KEY, and the Workers AI binding named AI.
-3. Reload AnimeHub.lua using the existing loader in your authorized practice environment. Confirm V13 in the GUI; connect using the same HTTPS Worker origin and private ANIMEHUB_TOKEN. V13 requires relay protocol 13.
-4. Single portraits are analyzed using the new feature-first prompt. Click a portrait for visible evidence and alternative identities in Clues. Confirm and save only independently verified references.
-5. For ambiguous practice images, click **Compare cards** when 2–4 portraits are visible. Gemini analyzes the readable images together in one request. A second click after completion opens detailed character names, evidence and alternatives; it does not make another request. If the visible group changes before the result arrives, the old result is ignored. Group review is manual to conserve free usage. Joint results are unverified and do not override confirmed references.
+## Upgrade
+1. Keep Cloudflare Workers and your Gemini API project on their free tiers, with Google billing disabled. The relay cannot verify billing or guarantee that a provider will remain free.
+2. In your existing Cloudflare Worker editor, replace all code with vision-worker.js from this directory and deploy. Keep ANIMEHUB_TOKEN and GEMINI_API_KEY as production secrets. The previous Workers AI binding is no longer used; it can remain configured.
+3. Run the same AnimeHub.lua loader and connect using your existing HTTPS Worker origin and private ANIMEHUB_TOKEN. The GUI should say V14; the health check requires relay protocol 14.
+4. In an authorized practice environment, choose **Identify cards** for the currently visible portraits. This explicit personal query sends up to four readable crops to AnimeTrace (two simultaneous upstream requests maximum). It never submits answers. New images are not sent automatically.
+5. Gemini receives only the returned character and work name pairs in a single text request (up to 12 uncached pairs). Click a portrait to inspect original names and up to three ranked alternatives. The translated names are model estimates; official English names are not guaranteed. If translation fails, the originals stay visible; press Identify cards again to retry missing translations without rerunning successful recognition. Clear current matches only when you want a fresh lookup.
 
-## Recognition improvements
-- Long suggested title lists are no longer sent to either model. The existing character/title catalog is retained for local verification and lookup, not as the model's answer list.
-- Prompt asks for distinctive visible features, competing identities, and inconsistent details; reports a short evidence summary and up to two alternatives. It requests no private reasoning transcript.
-- Gemini single-image mode: low thinking, 512 output-token limit, 8.5-second network deadline. Joint review: medium thinking, 1000 output-token limit, 15-second deadline. Actual latency may increase; stronger recognition is the priority. No benchmark or live model calls were performed for this release.
-- Cloudflare independently checks incomplete or uncertain single-image Gemini results. Conflicting supported series results become unknown; when the series agrees but names differ, the name is left blank. A high-confidence complete Gemini result still uses only one model. Confidence remains a model estimate.
-- Joint review uses only Gemini's multi-image input and does not call Cloudflare. A Google failure is reported, not silently converted to independent single-image guesses.
-- Existing two portrait workers, 384-pixel maximum image side, conservative cross-card voting, and confirmed reference library remain. Confirmed entries retain the V12 storage filename and are not lost by this update. No model guess is automatically saved.
-- The structured Worker logs include evidence, alternatives, provider, agreement category, and AI latency. Built-in request logs may contain identifiers; redact before sharing. Images and labels are sent only for authorized practice, and Google may use Free-tier inputs to improve products.
+## Recognition and caching
+- AnimeTrace is the sole external recognition provider. Uses documented multipart POST /v1/search and dynamically checks the enabled default recognition model using /v1/model/list. No hard-coded model ID. Low-confidence and multiple detections are marked uncertain. No automatic retries, scraping or hidden data access.
+- Gemini 3.5 Flash-Lite only translates names, never receives portraits, and is prompted to preserve the original identities. Translation responses are validated and paired by input index; this cannot guarantee that translations are semantically correct.
+- English translations are cached in Worker memory and, where the authorized client host supports local files, in AnimeHub_English_V14.json. No credentials or image data are written to that file. Existing confirmed references in AnimeHub_Confirmed_V12.json are preserved. No model recognition is automatically confirmed.
+- User-initiated queries are bounded to 8 portraits per minute per Worker isolate and 100 per client session, with up to 6 translation requests per minute per isolate. These are local safeguards, not provider quota guarantees. Stop on provider rate limits; no quota bypass.
+- AnimeTrace requests have a 10-second deadline each, model list a 4-second deadline, Gemini a 6.5-second deadline. Overall latency can be longer; no live provider latency benchmark has been performed.
+- API docs: https://ai.animedb.cn/en/api-docs/
+- Terms: https://ai.animedb.cn/copyright/ (personal API queries permitted; systematic or large-scale automated access requires written permission).
+- Gemini pricing: https://ai.google.dev/gemini-api/docs/pricing (Gemini 3.5 Flash-Lite lists free-tier input and output).
+- Source tests cover response parsing, uncertainty, quota errors, and translation ID validation. Neither live authenticated service requests nor client execution have been tested for this release.
 
-## Limits
-No complete game roster or trained anime-specific image retrieval system is included. Joint review is user-initiated, and no claim is made that the model will identify every portrait. API quotas, provider availability, image permissions, and host file storage still apply. Keep both plans free: the relay is not a hard billing cap and contains no paid-provider fallback. No permission bypass, hidden game data access, or answer submission. Session cap 100 requests; per-isolate relay cap 12/minute. Some host calls cannot be forcibly cancelled.
-
-Provider docs: https://ai.google.dev/gemini-api/docs/image-understanding ; https://ai.google.dev/gemini-api/docs/pricing/ ; https://developers.cloudflare.com/workers-ai/platform/pricing/.
 Anime Offline Database (cedya77/manami-project), ODbL 1.0 / DbCL 1.0: https://github.com/cedya77/anime-offline-database.

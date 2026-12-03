@@ -1,4 +1,4 @@
--- AnimeHub V9 | Cloudflare vision | reference and authorized practice clue watcher.
+-- AnimeHub V10 | Cloudflare vision | reference and authorized practice clue watcher.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -40,7 +40,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V9",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V10",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -468,6 +468,8 @@ for _,ref in ipairs(refs) do
  assert(#ref.values==192,"Invalid reference signature")
 end
 local visualCache,visualPending,visualQueue,visualQueued={},{},{},{}
+local visualProgress={}
+local function stage(f,msg) local p=visualProgress[f.key];if p then p.message=msg end end
 -- Private session configuration. No credentials are written to GitHub or disk.
 local relay={url="",token="",enabled=false,generation=0,used=0,limit=100,state="AI relay not configured"}
 local function relayRequest(path,method,data)
@@ -488,7 +490,7 @@ local function relayRequest(path,method,data)
 end
 local alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 local function encodeRGB(pixels,W,H,x0,y0,w,h)
- local scaleFactor=math.min(1,384/math.max(w,h))
+ local scaleFactor=math.min(1,256/math.max(w,h))
  local outW=math.max(16,math.floor(w*scaleFactor))
  local outH=math.max(16,math.floor(h*scaleFactor))
  local rows={}
@@ -517,30 +519,38 @@ local function onlineIdentify(f,pixels,W,H,x,y,w,h)
  if relay.used>=relay.limit then return {state="AI session limit reached"} end
  if not activeAssets[f.assetId] then return {state="Clue no longer visible"} end
  local generation=relay.generation
+ stage(f,"Encoding image")
  local payload=encodeRGB(pixels,W,H,x,y,w,h)
  if not alive or not relay.enabled or generation~=relay.generation or not activeAssets[f.assetId] then return {state="AI request cancelled"} end
  relay.used+=1
+ stage(f,"Waiting for Cloudflare")
+ local started=os.clock()
  local data,err=relayRequest("/identify","POST",payload)
+ local elapsed=os.clock()-started
  if generation~=relay.generation then return {state="AI configuration changed"} end
  if not data then
   if tostring(err):find("Cloudflare quota",1,true) or tostring(err):find("current plan",1,true) then relay.enabled=false;relay.generation+=1 end
   relay.state="AI: "..tostring(err)
   return {state=tostring(err):sub(1,90)}
  end
- relay.state="Cloudflare AI | "..relay.used.."/"..relay.limit.." requests"
+ local timing=string.format("%.1fs",elapsed)
+ local aiMs=type(data.metrics)=="table" and tonumber(data.metrics.aiMs)
+ if aiMs then timing=timing.." / AI "..string.format("%.1fs",aiMs/1000) end
+ relay.state="Last AI: "..timing.." | "..tostring(data.certainty)
  local anime=type(data.anime)=="string" and data.anime or ""
  local character=type(data.character)=="string" and data.character or ""
  if anime=="" or (data.certainty~="high" and data.certainty~="medium") then
-  return {state="AI uncertain — no reliable identification"}
+  return {state="AI uncertain ("..timing..")",diagnostic=tostring(data.reason or ""):sub(1,100)}
  end
  return {state="AI vision | "..data.certainty.." certainty",match={
   anime=anime,character=character~="" and character or nil,
-  score=data.certainty=="high" and 45 or 38,source="AI vision",certainty=data.certainty,reason=data.reason}}
+  score=data.certainty=="high" and 45 or 38,source="AI vision",certainty=data.certainty,reason=data.reason,timing=timing}}
 end
 local function visualMatch(f)
  local img
  local ok,answer=pcall(function()
   -- Roblox enforces asset ownership/sharing and editable-image permissions.
+  stage(f,"Reading image")
   img=AssetService:CreateEditableImageAsync(Content.fromUri("rbxassetid://"..f.assetId))
   if not img then return {state="Pixel API unavailable"} end
   local size=img.Size
@@ -609,22 +619,41 @@ local function queueVisual(f)
  if not f.assetId or visualCache[f.key] or visualPending[f.key] or visualQueued[f.key] or #visualQueue>=8 then return end
  visualQueued[f.key]=true;visualQueue[#visualQueue+1]=f
 end
-task.spawn(function()
+local function imageWorker()
  while alive do
   local f=table.remove(visualQueue,1)
   if f then
    visualQueued[f.key]=nil
    if activeAssets[f.assetId] then
     visualPending[f.key]=true
+    visualProgress[f.key]={at=os.clock(),message="Reading image"}
     local generation=relay.generation
-    local match=visualMatch(f)
-    if generation==relay.generation then visualCache[f.key]=match end
+    local ok,match=pcall(visualMatch,f)
+    if generation==relay.generation then
+     visualCache[f.key]=ok and match or {state="Processing error",diagnostic=tostring(match):sub(1,100)}
+    end
     visualPending[f.key]=nil
-    task.wait(.3)
+    visualProgress[f.key]=nil
+    task.wait(.2)
    end
-  else task.wait(.2) end
+  else task.wait(.15) end
  end
-end)
+end
+-- Bound concurrency to two independent requests. A slow request does not
+-- block the other worker. Do not spawn duplicate retries for in-flight work.
+task.spawn(imageWorker)
+task.spawn(imageWorker)
+local function progressText(f)
+ local v=visualCache[f.key]
+ if v then return v.state..(v.diagnostic and ("\n"..v.diagnostic:sub(1,48)) or "") end
+ local p=visualProgress[f.key]
+ if p then
+  local age=math.floor(os.clock()-p.at)
+  return p.message.."\n"..age.."s"..(age>=30 and " (slow)" or "")
+ end
+ if visualQueued[f.key] then return "Queued for image processing" end
+ return "Waiting for image"
+end
 local result=text(auto,"Waiting for a visible practice question...",0,75,446,54,17,C.white)
 text(auto,"AUTO DETECTION / ALL FOUR CLUES",0,0,446,20,13,C.muted)
 local monitorBtn
@@ -666,7 +695,7 @@ local function update()
    if top then
     matched+=1
     local tied=list[2] and top.score==list[2].score
-    panel.caption.Text=(top.character or top.anime).."\n"..(tied and "Ambiguous" or (top.character and top.anime or top.source))..(top.certainty and ("\nAI: "..top.certainty) or "")
+    panel.caption.Text=(top.character or top.anime).."\n"..(tied and "Ambiguous" or (top.character and top.anime or top.source))..(top.certainty and ("\nAI: "..top.certainty..(top.timing and (" "..top.timing:match("^[^ ]+")) or "")) or "")
     panel.caption.TextColor3=tied and amber or green
     -- Multiple plausible candidates can corroborate each other across cards.
     for _,m in ipairs(list) do
@@ -675,10 +704,8 @@ local function update()
       v.score+=m.score;v.clues+=1;votes[m.anime]=v
      end
     end
-   elseif e and e.ok then
-    local v=visualCache[f.key];panel.caption.Text="Unidentified\n"..e.name:sub(1,30).."\n"..(v and v.state or "Checking pixels")
-   elseif e then local v=visualCache[f.key];panel.caption.Text="Metadata unavailable\n"..(v and v.state or "Checking pixels")
-   elseif f.assetId then panel.caption.Text="Checking name/image..."
+   elseif f.assetId then
+    panel.caption.Text="Unidentified\n"..progressText(f)
    else panel.caption.Text="Unknown image ID" end
   end
  end
@@ -699,14 +726,14 @@ local function update()
  else
   result.TextColor3=amber
   result.Text="Unknown anime | "..#found.." visible clue(s)"
-  extra.Text="No reliable match | "..relay.state.."\nEnable online vision in Settings for unfamiliar artwork."
+  extra.Text="No reliable match | "..relay.state.."\nQueued: "..#visualQueue.." | Processing: "..(function() local n=0;for _ in pairs(visualPending) do n+=1 end;return n end)()
  end
 end
 monitorBtn=button(auto,"Pause watcher",0,30,216,32,function()
  watching=not watching;monitorBtn.Text=watching and "Pause watcher" or "Resume watcher"
  if not watching then found={};activeAssets={};signature="";update();status.Text="AUTO | paused" end
 end)
-button(auto,"Retry metadata",230,30,216,32,function()
+button(auto,"Retry unknowns",230,30,216,32,function()
  for k,e in pairs(cache) do if not e.ok then cache[k]=nil end end
  for k,e in pairs(visualCache) do if not e.match then visualCache[k]=nil end end
  signature=""
@@ -838,7 +865,7 @@ connectBtn=button(settings,"Connect AI vision",0,240,216,29,function()
   local data,err=relayRequest("/health","GET")
   if not alive or generation~=relay.generation then return end
   if not data or not data.ok then relay.state="Connection failed: "..tostring(err or "invalid response");relay.token="";return end
-  if data.provider~="cloudflare" or data.version~=9 then relay.state="Deploy V9 Cloudflare-only Worker first";relay.token="";return end
+  if data.provider~="cloudflare" or data.version~=10 then relay.state="Deploy V10 Cloudflare-only Worker first";relay.token="";return end
   relay.enabled=true
   relay.state="Cloudflare AI connected"
   table.clear(visualCache);signature=""

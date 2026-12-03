@@ -1,9 +1,9 @@
-# AnimeHub V14.4 — AnimeTrace recognition and English names (authorized practice)
+# AnimeHub V14.5 — AnimeTrace recognition and English names (authorized practice)
 
 ## Upgrade
 1. Keep Cloudflare Workers and your Gemini API project on their free tiers, with Google billing disabled. The relay cannot verify billing or guarantee that a provider will remain free.
 2. In your existing Cloudflare Worker editor, replace all code with vision-worker.js from this directory and deploy. Keep ANIMEHUB_TOKEN and GEMINI_API_KEY as production secrets. The previous Workers AI binding is no longer used; it can remain configured.
-3. Run the same AnimeHub.lua loader and connect using your existing HTTPS Worker origin and private ANIMEHUB_TOKEN. The GUI should say V14.4; the health check requires relay protocol 14, revision 1.
+3. Run the same AnimeHub.lua loader and connect using your existing HTTPS Worker origin and private ANIMEHUB_TOKEN. The GUI should say V14.5; the health check requires relay protocol 14, revision 1.
 4. In an authorized practice environment, choose **Identify cards** for the currently visible portraits. This explicit personal query sends up to four readable crops to AnimeTrace (two simultaneous upstream requests maximum). It never submits answers. New images are not sent automatically.
 5. Gemini receives only the returned character and work name pairs in a single text request (up to 12 uncached pairs). Click a portrait to inspect original names and up to three ranked alternatives. The translated names are model estimates; official English names are not guaranteed. If translation fails, the originals stay visible; press Identify cards again to retry missing translations without rerunning successful recognition. Clear current matches only when you want a fresh lookup.
 
@@ -36,3 +36,8 @@ Anime Offline Database (cedya77/manami-project), ODbL 1.0 / DbCL 1.0: https://gi
 - Revealing a new portrait no longer aborts earlier readable portraits merely because the whole group signature changed. Only portraits still visible at dispatch are sent, and deduplication marks them after capture and immediately before upload. Results stay cached even if the group changes during a request. New images are processed after the active request completes.
 - Existing limits remain: 8 portraits per minute per Worker isolate and a rolling client-side automatic budget, 100 portrait queries per client session, no automatic retries after recognition errors, and provider cooldowns. No limits are bypassed. The status displays active recognition or local rate-limit waiting.
 - Worker syntax and matching source checks passed. Live Luau execution, end-to-end speed, and actual provider responses were not tested.
+
+## V14.5 latency improvements
+- Client-only update, compatible with the V14.4 relay (protocol 14, revision 2). Automatic recognition sends at most two portraits in each batch so first results need not wait for a second upstream pair. No increase in recognition quotas or concurrency.
+- Text translation runs in an independent deduplicated queue, up to four name pairs per request, max six requests per rolling minute. Recognition does not wait for translation. Cached or local titles appear first; the display refreshes when English names arrive. F6 retries missing translations. Translation errors do not cause recognition retries.
+- RGB Base64 encoding uses precomputed two-character fragments and horizontal offsets with the original 384-pixel cap, alpha handling and sampling. Encoding equivalence verified against 189440 RGB samples; live client performance and provider latency were not benchmarked. Neither the recognition provider nor model, resolution, rate limits, or accuracy ranking was changed.

@@ -1,20 +1,23 @@
-# AnimeHub V9 — Cloudflare vision (authorized practice)
+# AnimeHub V10 — Cloudflare vision (authorized practice)
 
-The V9 client requires the V9 Cloudflare-only relay. It rejects the earlier OpenAI relay during the health check. No OpenAI API call or paid-provider fallback exists in the V9 worker.
+## Upgrade from V9
+1. Remain on Cloudflare Workers Free. The daily allowance is 10,000 Neurons; paid Workers plans may charge for overages. See https://developers.cloudflare.com/workers-ai/platform/pricing/.
+2. Open your existing Worker in https://dash.cloudflare.com/. In Edit code, replace all code with this folder's vision-worker.js and deploy.
+3. Keep the Workers AI binding named AI and the existing ANIMEHUB_TOKEN secret (minimum 24 characters). No OpenAI key or new service is needed.
+4. Reload AnimeHub.lua using the existing loader in an authorized practice environment. Verify the header is V10. Connect in Settings using the existing Worker origin and private token. Never share your token.
+5. Test a known image and note the returned character, anime, certainty, and timing. In Cloudflare Observability, look for the structured log with stage "vision", result, width, height, encodeMs, aiMs, and finish. For candidate results it includes character and anime. No token, request headers or image body are intentionally logged by this new diagnostic message. Built-in request logs may still contain identifying headers; redact before sharing.
 
-## Update your existing Worker
-1. Confirm your Cloudflare Workers plan is **Free**. Cloudflare provides 10,000 Neurons/day; the Paid plan can charge for overages. Do not upgrade to Paid. See https://developers.cloudflare.com/workers-ai/platform/pricing/.
-2. Open your existing Worker at https://dash.cloudflare.com/ and go to Edit code. Replace the entire code with vision-worker.js from this folder and deploy.
-3. In the Worker overview/Bindings section, add a **Workers AI** binding named exactly **AI**. This is not a text environment variable. Save/deploy the binding to production.
-4. Keep the secret ANIMEHUB_TOKEN (at least 24 characters). Remove the obsolete OPENAI_API_KEY and VISION_MODEL variables. Revoke any old exposed API keys.
-5. Run AnimeHub.lua in authorized practice. In Settings enter your existing Worker HTTPS origin and your existing ANIMEHUB_TOKEN. Select Connect AI vision. The health check requires provider=cloudflare and version=9; it checks binding presence, not actual model execution.
-6. Return to Auto to test readable clue images. Existing per-session cache reduces duplicate requests. On a detected Cloudflare quota/plan error, the client pauses online recognition. Reconnect after quota resets. No automatic paid fallback. Do not share your token.
+## Changes
+- Same Cloudflare-hosted Gemma 4 model, with documented enable_thinking:false, concise prompt, and 100 completion tokens instead of 350. https://developers.cloudflare.com/workers-ai/get-started/workers-wrangler/
+- Portrait input reduced to a maximum side of 256 pixels from 384 pixels, reducing the RGB payload by about 56% at the same aspect ratio; smaller images may reduce recognition accuracy.
+- Two independent bounded image workers instead of one; per-card queue, reading, encoding, waiting and elapsed-time status. Slow requests are marked after 30 seconds, not silently duplicated. A stuck underlying HTTP call can still occupy its slot until the host returns.
+- Diagnostic logs distinguish parsed candidate, uncertainty, unusable output and provider errors. HTTP 200 alone does not establish recognition correctness.
+- In-session recognition cache and manual Retry unknowns; no persistent confirmed-match database yet.
+- V10 client rejects older relays. No paid provider fallback or extra service. Quota or plan errors pause online requests.
 
-## Model and limitations
-- Model: @cf/google/gemma-4-26b-a4b-it (Cloudflare-hosted, vision-capable, listed as available on Workers Free). https://developers.cloudflare.com/workers-ai/models/gemma-4-26b-a4b-it/
-- The binding uses multimodal messages with a PNG data URI; live Cloudflare model response has not been tested. Results can be inaccurate or unavailable.
-- Free quota is shared with account AI workloads, resets daily at 00:00 UTC. Only the actual Free plan prevents Workers AI overage charges; code cannot verify the account plan. No hard global spending cap is implemented in code.
-- Only permitted EditableImage pixels are transmitted. Pixel permissions and compatible transport are required; no bypass. No answer submission.
-- 100 requests/session, relay throttle 12/minute per isolate; not a global quota. Session cache only. Persistent confirmed-image cache and additional providers are not yet implemented.
-- GitHub updates do not deploy the existing Worker. You must update code and binding in your dashboard.
-- Anime Offline Database (cedya77/manami-project): https://github.com/cedya77/anime-offline-database — ODbL 1.0 / DbCL 1.0. Catalog not a verified game roster.
+## Limits
+- Actual AI accuracy, timing and host compatibility require live testing. Code changes are not benchmark results. The model is unchanged; no speed guarantee.
+- Only permitted EditableImage pixels are transmitted. No permission bypass or answer submission.
+- 100 requests/session, 12 requests/minute per Worker isolate. Account-wide free quota is enforced by Cloudflare, not by a code-level hard spending cap. Stay on Free.
+- GitHub does not deploy the Worker for you. Additional providers, multi-image inference, persistent confirmed-match storage, and forced cancellation of stalled host HTTP requests are not implemented.
+- Anime Offline Database (cedya77/manami-project), ODbL 1.0 / DbCL 1.0: https://github.com/cedya77/anime-offline-database. Catalog is not a verified game roster.

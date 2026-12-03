@@ -1,4 +1,4 @@
--- AnimeHub V7 | reference and authorized practice clue watcher.
+-- AnimeHub V8 | reference and authorized practice clue watcher.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -40,7 +40,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V7",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V8",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -468,6 +468,74 @@ for _,ref in ipairs(refs) do
  assert(#ref.values==192,"Invalid reference signature")
 end
 local visualCache,visualPending,visualQueue,visualQueued={},{},{},{}
+-- Private session configuration. No credentials are written to GitHub or disk.
+local relay={url="",token="",enabled=false,generation=0,used=0,limit=100,state="AI relay not configured"}
+local function relayRequest(path,method,data)
+ local options={Url=relay.url..path,Method=method,Headers={Authorization="Bearer "..relay.token,["Content-Type"]="application/json"}}
+ if data then options.Body=Http:JSONEncode(data) end
+ local ok,response=pcall(function() return Http:RequestAsync(options) end)
+ -- An authorized host may expose a standard HTTP request function.
+ if not ok then
+  local transport=request or http_request
+  if type(transport)=="function" then ok,response=pcall(transport,options) end
+ end
+ if not ok or type(response)~="table" then return nil,"HTTP transport unavailable" end
+ local code=response.StatusCode or response.Status or 0
+ local parsed,body=pcall(function() return Http:JSONDecode(response.Body) end)
+ if not parsed or type(body)~="table" then return nil,"Invalid relay response (HTTP "..tostring(code)..")" end
+ if code~=200 or body.error then return nil,tostring(body.error or ("HTTP "..code)) end
+ return body
+end
+local alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local function encodeRGB(pixels,W,H,x0,y0,w,h)
+ local scaleFactor=math.min(1,384/math.max(w,h))
+ local outW=math.max(16,math.floor(w*scaleFactor))
+ local outH=math.max(16,math.floor(h*scaleFactor))
+ local rows={}
+ for y=0,outH-1 do
+  local row={}
+  local py=math.clamp(math.floor(y0+(y+.5)*h/outH),0,H-1)
+  for x=0,outW-1 do
+   local px=math.clamp(math.floor(x0+(x+.5)*w/outW),0,W-1)
+   local p=(py*W+px)*4
+   local red,green,blue=buffer.readu8(pixels,p),buffer.readu8(pixels,p+1),buffer.readu8(pixels,p+2)
+   local alpha=buffer.readu8(pixels,p+3)/255
+   if alpha<1 then red=math.floor(red*alpha+255*(1-alpha));green=math.floor(green*alpha+255*(1-alpha));blue=math.floor(blue*alpha+255*(1-alpha)) end
+   local a=math.floor(red/4)+1
+   local b=(red%4)*16+math.floor(green/16)+1
+   local c=(green%16)*4+math.floor(blue/64)+1
+   local d=blue%64+1
+   row[x+1]=alphabet:sub(a,a)..alphabet:sub(b,b)..alphabet:sub(c,c)..alphabet:sub(d,d)
+  end
+  rows[y+1]=table.concat(row)
+  if y%32==0 then task.wait() end
+ end
+ return {width=outW,height=outH,rgb=table.concat(rows)}
+end
+local function onlineIdentify(f,pixels,W,H,x,y,w,h)
+ if not relay.enabled then return nil end
+ if relay.used>=relay.limit then return {state="AI session limit reached"} end
+ if not activeAssets[f.assetId] then return {state="Clue no longer visible"} end
+ local generation=relay.generation
+ local payload=encodeRGB(pixels,W,H,x,y,w,h)
+ if not alive or not relay.enabled or generation~=relay.generation or not activeAssets[f.assetId] then return {state="AI request cancelled"} end
+ relay.used+=1
+ local data,err=relayRequest("/identify","POST",payload)
+ if generation~=relay.generation then return {state="AI configuration changed"} end
+ if not data then
+  relay.state="AI: "..tostring(err)
+  return {state=tostring(err):sub(1,90)}
+ end
+ relay.state="AI connected | "..relay.used.."/"..relay.limit.." requests"
+ local anime=type(data.anime)=="string" and data.anime or ""
+ local character=type(data.character)=="string" and data.character or ""
+ if anime=="" or (data.certainty~="high" and data.certainty~="medium") then
+  return {state="AI uncertain — no reliable identification"}
+ end
+ return {state="AI vision | "..data.certainty.." certainty",match={
+  anime=anime,character=character~="" and character or nil,
+  score=data.certainty=="high" and 45 or 38,source="AI vision",certainty=data.certainty,reason=data.reason}}
+end
 local function visualMatch(f)
  local img
  local ok,answer=pcall(function()
@@ -484,6 +552,9 @@ local function visualMatch(f)
    w=math.min(f.size.X,W-x0);h=math.min(f.size.Y,H-y0)
   end
   if w<16 or h<16 then return {state="Unsupported image crop"} end
+  -- Send only the image crop, not the surrounding game UI or user information.
+  local ai=onlineIdentify(f,pixels,W,H,x0,y0,w,h)
+  if ai then return ai end
   local bestByRef={}
   local function compare(x,y,cw,ch,inset)
    x+=cw*inset;y+=ch*inset;cw*=1-2*inset;ch*=1-2*inset
@@ -544,7 +615,9 @@ task.spawn(function()
    visualQueued[f.key]=nil
    if activeAssets[f.assetId] then
     visualPending[f.key]=true
-    visualCache[f.key]=visualMatch(f)
+    local generation=relay.generation
+    local match=visualMatch(f)
+    if generation==relay.generation then visualCache[f.key]=match end
     visualPending[f.key]=nil
     task.wait(.3)
    end
@@ -592,7 +665,7 @@ local function update()
    if top then
     matched+=1
     local tied=list[2] and top.score==list[2].score
-    panel.caption.Text=(top.character or top.anime).."\n"..(tied and "Ambiguous" or (top.source=="Screenshot reference" and "Image match" or (top.character and top.anime or top.source)))
+    panel.caption.Text=(top.character or top.anime).."\n"..(tied and "Ambiguous" or (top.character and top.anime or top.source))..(top.certainty and ("\nAI: "..top.certainty) or "")
     panel.caption.TextColor3=tied and amber or green
     -- Multiple plausible candidates can corroborate each other across cards.
     for _,m in ipairs(list) do
@@ -625,7 +698,7 @@ local function update()
  else
   result.TextColor3=amber
   result.Text="Unknown anime | "..#found.." visible clue(s)"
-  extra.Text="No reliable match | "..catalogState.."\nEleven reference images; unseen artwork can still be unknown."
+  extra.Text="No reliable match | "..relay.state.."\nEnable online vision in Settings for unfamiliar artwork."
  end
 end
 monitorBtn=button(auto,"Pause watcher",0,30,216,32,function()
@@ -634,6 +707,7 @@ monitorBtn=button(auto,"Pause watcher",0,30,216,32,function()
 end)
 button(auto,"Retry metadata",230,30,216,32,function()
  for k,e in pairs(cache) do if not e.ok then cache[k]=nil end end
+ for k,e in pairs(visualCache) do if not e.match then visualCache[k]=nil end end
  signature=""
 end)
 local function scan()
@@ -745,7 +819,33 @@ task.spawn(function() while alive do catalogLabel.Text=#db.." bundled titles | "
 local keyBtn
 keyBtn=button(settings,"Menu key: RightShift",0,84,446,33,function() rebinding=true;keyBtn.Text="Press a key (Esc cancels)" end)
 button(settings,"Restore default shortcut",0,126,446,33,function() key=Enum.KeyCode.RightShift;rebinding=false;keyBtn.Text="Menu key: "..key.Name end)
-text(settings,"Lookup: enter multiple clues separated by commas.\nClues: exact matches only, manually supplied IDs.\nPractice: independent character-name quiz.\nAuto: four clues; eleven image references and four recorded asset-name prefixes. Pixel access is permission-checked. No answer submission.\nCatalog: cedya77 / manami-project (ODbL 1.0).",0,171,446,147,13,C.muted)
+local relayURL=field(settings,"HTTPS vision relay URL",0,164,446,32)
+local relayToken=field(settings,"Private relay token (not OpenAI key)",0,202,446,32)
+local relayLabel=text(settings,relay.state,0,274,446,68,12,C.muted)
+local connectBtn
+connectBtn=button(settings,"Connect AI vision",0,240,216,29,function()
+ if relay.enabled then relay.state="AI already connected";return end
+ local url=trim(relayURL.Text):gsub("/+$","")
+ local token=trim(relayToken.Text)
+ if not url:match("^https://[%w%.%-]+$") or #token<24 then relay.state="Enter your HTTPS worker origin and private token.";return end
+ relay.url=url;relay.token=token
+ relayToken.Text=""
+ relay.generation+=1
+ local generation=relay.generation
+ relay.state="Testing private relay..."
+ task.spawn(function()
+  local data,err=relayRequest("/health","GET")
+  if not alive or generation~=relay.generation then return end
+  if not data or not data.ok then relay.state="Connection failed: "..tostring(err or "invalid response");relay.token="";return end
+  relay.enabled=true
+  relay.state="AI connected: "..tostring(data.model)
+  table.clear(visualCache);signature=""
+ end)
+end)
+button(settings,"Disconnect AI",230,240,216,29,function()
+ relay.enabled=false;relay.generation+=1;relay.token="";relay.state="AI disconnected";table.clear(visualCache);signature=""
+end)
+task.spawn(function() while alive do relayLabel.Text=relay.state.."\nOnly readable clue pixels are sent. Session limit: "..relay.used.."/"..relay.limit.." paid requests.";task.wait(.5) end end)
 bind(UIS.InputBegan,function(i)
  if i.UserInputType~=Enum.UserInputType.Keyboard or UIS:GetFocusedTextBox() then return end
  if rebinding then if i.KeyCode~=Enum.KeyCode.Escape and i.KeyCode~=Enum.KeyCode.Unknown then key=i.KeyCode end;rebinding=false;keyBtn.Text="Menu key: "..key.Name;return end

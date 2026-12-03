@@ -756,7 +756,13 @@ local function compareVisible()
   jointReview={signature=signature,message="Review needs AI connected, 2+ visible cards and remaining quota."}
   return
  end
- if jointReview and jointReview.signature==signature and jointReview.completed then return end
+ if jointReview and jointReview.signature==signature and jointReview.completed then
+  local j=jointReview
+  asset.Text="";answer.Text="";charField.Text=""
+  refreshLibrary("Joint review (unverified)\nAnime: "..(j.anime or "Unknown").."\nCharacters: "..(j.names or "").."\nEvidence: "..tostring(j.message)..(j.alternatives and j.alternatives~="" and ("\nAlternatives: "..j.alternatives) or ""))
+  show("Clues")
+  return
+ end
  local snapshot=table.clone(found)
  local group=signature
  local generation=relay.generation
@@ -821,7 +827,10 @@ for i=1,4 do
    local alt={}
    for _,a in ipairs(m.alternatives) do if type(a)=="table" and type(a.anime)=="string" and #alt<2 then alt[#alt+1]=tostring(a.character or "").." / "..a.anime end end
    if #alt>0 then detail=detail.."\nLookalikes: "..table.concat(alt,"; ") end
-  elseif v and v.diagnostic then detail="\n"..v.diagnostic end
+  elseif v and v.diagnostic then
+   detail="\n"..v.diagnostic
+   if type(v.alternatives)=="table" and #v.alternatives>0 then detail=detail.."\nPossible series: "..table.concat(v.alternatives," / ") end
+  end
   refreshLibrary("Selected image "..index..". Enter only a verified answer."..detail)
   show("Clues")
  end)
@@ -901,8 +910,10 @@ local function update()
    result.Text="Joint estimate: "..j.anime
    result.TextColor3=amber
   end
-  extra.Text=(j.anime and j.anime..": " or "")..tostring(j.message):sub(1,180)
-  if j.alternatives and j.alternatives~="" then extra.Text=extra.Text.."\nAlternatives: "..j.alternatives end
+  if j.completed then
+   local names=j.names and j.names~="" and (j.names:sub(1,120).."\n") or ""
+   extra.Text=names..tostring(j.message):sub(1,120).."\nCompare cards again for details."
+  else extra.Text=tostring(j.message):sub(1,180) end
  end
 end
 monitorBtn=button(auto,"Pause watcher",0,30,216,32,function()

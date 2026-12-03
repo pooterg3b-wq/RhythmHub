@@ -949,8 +949,16 @@ connectBtn=button(settings,"Connect AnimeTrace",0,240,216,29,function()
   if not data or not data.ok then relay.state="Connection failed: "..tostring(err or "invalid response");relay.token="";return end
   if data.provider~="animetrace" or data.version~=14 or data.revision~=1 then relay.state="Deploy V14.1 AnimeTrace Worker first";relay.token="";return end
   relay.enabled=true
-  relay.state=data.gemini and "AnimeTrace + English translation ready" or "AnimeTrace ready | Gemini key missing"
+  relay.state=data.gemini and "Relay connected | checking AnimeTrace..." or "Relay connected | Gemini key missing"
   jointReview=nil;signature=""
+  local diagnostic,issue=relayRequest("/diagnostics","GET")
+  if not alive or generation~=relay.generation then return end
+  if diagnostic and diagnostic.ok then
+   relay.state=("AnimeTrace reachable | %d enabled models | %.1fs"):format(tonumber(diagnostic.enabledModels) or 0,(tonumber(diagnostic.ms) or 0)/1000)
+   if not data.gemini then relay.state=relay.state.." | Gemini key missing" end
+  else
+   relay.state="AnimeTrace check failed: "..tostring(issue or (diagnostic and ("HTTP "..tostring(diagnostic.http or "?").." / models "..tostring(diagnostic.enabledModels or 0))) or "No reply")
+  end
  end)
 end)
 button(settings,"Disconnect AI",230,240,216,29,function()

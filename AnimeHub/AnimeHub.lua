@@ -1,4 +1,4 @@
--- AnimeHub V14.9 EXPERIMENTAL | local post-question learning for authorized solo practice.
+-- AnimeHub V15.0 EXPERIMENTAL | local post-question learning for authorized solo practice.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -79,7 +79,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V14.9",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V15.0",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -514,11 +514,17 @@ local portraitPayloads={}
 local jointReview=nil
 local reviewBusy=false
 local identifyNext=false
-local learningMode={enabled=false,file="AnimeHub_Learned_V148.json",entries={},count=0,rounds=0,dry=0,sessionNew=0,sessionRounds=0,notice="Ready for authorized solo practice.",storage="Not loaded",lastCommit="",lastCommitAt=0,candidate="",stableAt=0,canWrite=true}
+local learningMode={enabled=true,file="AnimeHub_Learned_V148.json",entries={},count=0,rounds=0,dry=0,sessionNew=0,sessionRounds=0,notice="Ready for authorized solo practice.",storage="Not loaded",lastCommit="",lastCommitAt=0,candidate="",stableAt=0,canWrite=true}
 function learningMode.lookup(k)
  local e=learningMode.entries[k]
  if e and type(e.anime)=="string" and norm(e.anime)~="" and type(e.alternatives)=="table" and #e.alternatives==0 then return e end
  return nil
+end
+learningMode.tierTargets={easy=57,medium=49,hard=29,otaku=28}
+learningMode.replay={armed=false,attempted=false,state="Replay test off",readyAt=nil}
+function learningMode.privateSolo()
+ local ok,privateId,owner=pcall(function() return game.PrivateServerId,game.PrivateServerOwnerId end)
+ return ok and type(privateId)=="string" and privateId~="" and type(owner)=="number" and owner>0 and #Players:GetPlayers()==1
 end
 local autoMode={allowed=false,enabled=false,seen={},stableAt=0,button=nil,sentAt={},cooldownUntil=0,lastError="",stopReason=""}
 function autoMode.failure(problem,stageName)
@@ -798,7 +804,7 @@ local function captureReviewImage(f)
  return nil,ok and "Unsupported image or crop" or tostring(payload):sub(1,150)
 end
 local function compareVisible(automatic)
- if learningMode.enabled then return end
+ if learningMode.revealActive then return end
  automatic=automatic==true
  if reviewBusy then return end
  if automatic and (not (autoMode.enabled and autoMode.allowed) or os.clock()<autoMode.cooldownUntil) then return end
@@ -813,7 +819,7 @@ local function compareVisible(automatic)
  local snapshot=table.clone(found)
  local group=signature
  local generation=relay.generation
- local function active() return alive and relay.enabled and watching and not learningMode.enabled and generation==relay.generation end
+ local function active() return alive and relay.enabled and watching and not learningMode.revealActive and generation==relay.generation end
  local function current() return active() and signature==group end
  reviewBusy=true
  jointReview={signature=group,message="Preparing selected portraits..."}
@@ -1039,14 +1045,9 @@ local function update()
 end
 monitorBtn=button(auto,"Pause watcher",0,30,216,32,function()
  watching=not watching;monitorBtn.Text=watching and "Pause watcher" or "Resume watcher"
- if not watching then identifyNext=false;found={};activeAssets={};signature="";update();status.Text="AUTO | watcher paused";if learningMode.enabled then learningMode.diagnostic("Watcher paused",false) end end
+ if not watching then identifyNext=false;found={};activeAssets={};signature="";update();status.Text="AUTO | watcher paused";learningMode.replay.armed=false;learningMode.replay.state="Replay cancelled: watcher paused";if learningMode.enabled then learningMode.diagnostic("Watcher paused",false) end;learningMode.render() end
 end)
-button(auto,"Clear current matches",230,30,216,32,function()
- if reviewBusy then return end
- for _,f in ipairs(found) do visualCache[f.key]=nil;recent[f.key]=nil end
- persistRecent()
- jointReview=nil
-end)
+learningMode.autoToggle=button(auto,"Learning: ON",230,30,216,32,function() learningMode.toggleAction() end)
 -- Experimental read-only observer. Never submits answers, clicks reward buttons, or queries a provider.
 -- Observations stay separate from the manually confirmed reference cache.
 function learningMode.load()
@@ -1072,7 +1073,9 @@ function learningMode.load()
     if type(a)=="string" and #a>0 and #a<=200 and #alternatives<20 then alternatives[#alternatives+1]=a end
    end
   end
-  learningMode.entries[k]={anime=e.anime,alternatives=alternatives}
+  local tiers={}
+   if type(e.tiers)=="table" then for t in pairs(learningMode.tierTargets) do if e.tiers[t]==true then tiers[t]=true end end end
+   learningMode.entries[k]={anime=e.anime,alternatives=alternatives,tiers=tiers}
   learningMode.count+=1
  end
  learningMode.rounds=math.max(0,math.floor(tonumber(data.rounds) or 0))
@@ -1091,13 +1094,31 @@ end
 function learningMode.render()
  if not learningMode.info then return end
  local titles,conflicts={},0
+ local byTier={easy={},medium={},hard={},otaku={}}
+ local tierUnknown=0
  for _,e in pairs(learningMode.entries) do
   titles[norm(e.anime)]=true
-  if #e.alternatives>0 then conflicts+=1 end
+  if #e.alternatives>0 then conflicts+=1
+  else
+   local classified=false
+   for t in pairs(learningMode.tierTargets) do
+    if e.tiers and e.tiers[t] then byTier[t][norm(e.anime)]=true;classified=true end
+   end
+   if not classified then tierUnknown+=1 end
+  end
  end
  local titleCount=0;for _ in pairs(titles) do titleCount+=1 end
- learningMode.toggle.Text=learningMode.enabled and "Learning: ON" or "Learning: OFF"
- learningMode.info.Text=("Saved portrait IDs: %d | Series observed: %d\nQuestions observed: %d | New this session: %d\nConflicting IDs: %d | No-new streak: %d\n%s\n\n%s"):format(learningMode.count,titleCount,learningMode.rounds,learningMode.sessionNew,conflicts,learningMode.dry,learningMode.storage,learningMode.notice)
+ local counts={}
+ for _,t in ipairs({"easy","medium","hard","otaku"}) do
+  local n=0;for _ in pairs(byTier[t]) do n+=1 end
+  counts[#counts+1]=t:gsub("^%l",string.upper)..": "..n.."/"..learningMode.tierTargets[t]
+ end
+ local coverage=table.concat(counts," | ")
+ if learningMode.toggle then learningMode.toggle.Text=learningMode.enabled and "Learning: ON" or "Learning: OFF" end
+ if learningMode.autoToggle then learningMode.autoToggle.Text=learningMode.enabled and "Learning: ON" or "Learning: OFF" end
+ if learningMode.replayButton then learningMode.replayButton.Text=learningMode.replay.armed and "Cancel replay test" or "Arm one replay" end
+ if learningMode.replayLabel then learningMode.replayLabel.Text=learningMode.replay.state end
+ learningMode.info.Text=("Saved portrait IDs: %d | Series observed: %d\nQuestions observed: %d | New this session: %d\nConflicting IDs: %d | No-new streak: %d\n%s\n\n%s"):format(learningMode.count,titleCount,learningMode.rounds,learningMode.sessionNew,conflicts,learningMode.dry,learningMode.storage,learningMode.notice).."\n\nSeries coverage: "..coverage.."\nUnclassified legacy portrait IDs: "..tierUnknown
 end
 function learningMode.diagnostic(message,remember)
  if remember then learningMode.lastDiagnostic=message end
@@ -1105,7 +1126,7 @@ function learningMode.diagnostic(message,remember)
   learningMode.diagLabel.Text="Current: "..message.."\nLast reveal check: "..(learningMode.lastDiagnostic or "none yet")
  end
 end
-function learningMode.observe(all,v,answer,isCharacters)
+function learningMode.observe(all,v,answer,isCharacters,difficulty)
  -- Only the completed-question layout shown in the supplied Easy/Characters example:
  -- The answer input can remain mounted underneath the reveal; it is not a phase indicator.
  -- Require the completed-question marker and exclude the final results screen.
@@ -1116,7 +1137,7 @@ function learningMode.observe(all,v,answer,isCharacters)
    local x1,y1,x2,y2=visibleRect(o)
    if x1 then
     local s=trim(tostring(o.Text or ""));local w=words(s)
-    if w=="missed" then missed=true end
+    if w=="missed" or w=="correct" then missed=true end
     if w=="final results" then finalResults=true end
     local cx,cy=(x1+x2)/2,(y1+y2)/2
     if #s>=2 and #s<=200 and norm(s)~="" and cx>=v.X*.38 and cx<=v.X*.62 and cy>=v.Y*.53 and cy<=v.Y*.84 and x2-x1>=v.X*.10 and y2-y1>=v.Y*.025 and not ({["missed"]=true,["correct"]=true,["characters"]=true,["final results"]=true,["play again"]=true,["type the anime"]=true,["points"]=true,["skip"]=true,["players"]=true,["powers"]=true,["left"]=true,["easy"]=true,["medium"]=true,["hard"]=true,["otaku"]=true})[w] and not s:match("^%d+$") then
@@ -1143,7 +1164,7 @@ function learningMode.observe(all,v,answer,isCharacters)
  end
  if not missed or not isCharacters then
   learningMode.candidate="";learningMode.lastCommit=""
-  learningMode.diagnostic(("Waiting for completed Characters question | MISSED: %s | Characters: %s | cards: %d | text: %d"):format(missed and "yes" or "no",isCharacters and "yes" or "no",#cards,#labels),missed)
+  learningMode.diagnostic(("Waiting for completed Characters question | Reveal marker: %s | Characters: %s | cards: %d | text: %d"):format(missed and "yes" or "no",isCharacters and "yes" or "no",#cards,#labels),missed)
   return
  end
  table.sort(cards,function(a,b)return a.area>b.area end)
@@ -1176,35 +1197,97 @@ function learningMode.observe(all,v,answer,isCharacters)
  for _,k in ipairs(keys) do
   local e=learningMode.entries[k]
   if not e and learningMode.count<20000 then
-   learningMode.entries[k]={anime=best.title,alternatives={}}
+   learningMode.entries[k]={anime=best.title,alternatives={},tiers={}}
    learningMode.count+=1;added+=1
   elseif e and norm(e.anime)~=best.normalized then
    local exists=false;for _,a in ipairs(e.alternatives) do if norm(a)==best.normalized then exists=true;break end end
    if not exists and #e.alternatives<20 then e.alternatives[#e.alternatives+1]=best.title;conflicted+=1 end
   end
+  e=learningMode.entries[k]
+  if e and difficulty and norm(e.anime)==best.normalized then
+   e.tiers=e.tiers or {};e.tiers[difficulty]=true
+  end
  end
  learningMode.rounds+=1;learningMode.sessionRounds+=1;learningMode.sessionNew+=added
  learningMode.dry=added==0 and learningMode.dry+1 or 0
- learningMode.notice=("Observed: %s | +%d new | %d new conflicts\nManual Play Again after the game ends."):format(best.title,added,conflicted)
+ learningMode.notice=("Observed: %s | +%d new | %d new conflicts\nContinuous learning; reveal verified."):format(best.title,added,conflicted)
  if learningMode.count>=20000 then learningMode.enabled=false;learningMode.notice=learningMode.notice.."\nCapacity reached; learning paused." end
  learningMode.save();learningMode.render();learningMode.diagnostic(("Accepted reveal: %d new portrait IDs"):format(added),true)
 end
 learningMode.load()
-text(pages.Learning,"Authorized solo practice only. Collects visible post-question reveals into a separate local database. No automatic answers or replay.",0,0,446,72,12,C.muted)
-learningMode.toggle=button(pages.Learning,"Learning: OFF",0,78,216,32,function()
- if reviewBusy then learningMode.notice="Finish the pending recognition request first.";learningMode.render();return end
+if not learningMode.canWrite then learningMode.enabled=false end
+function learningMode.toggleAction()
  learningMode.enabled=not learningMode.enabled
  learningMode.candidate="";learningMode.lastCommit=""
  if learningMode.enabled then
-  watching=true;monitorBtn.Text="Pause watcher";learningMode.lastDiagnostic=nil;learningMode.diagnostic("Watcher running; awaiting completed question",false)
-  autoMode.enabled=false;identifyNext=false;found={};activeAssets={};signature="";jointReview=nil
-  learningMode.notice="Watching for completed Characters questions with a MISSED marker. Start a permitted Solo Game manually."
- else learningMode.notice="Learning paused. Existing recognition remains off until you enable it." end
+  watching=true;monitorBtn.Text="Pause watcher"
+  learningMode.notice="Collecting confirmed post-question reveals while recognition runs."
+  learningMode.diagnostic("Watcher running; awaiting completed question",false)
+ else
+  learningMode.notice="Learning paused; recognition unchanged."
+  learningMode.replay.armed=false
+  learningMode.replay.state="Replay test cancelled: learning paused"
+ end
  learningMode.render()
+end
+function learningMode.replayAction()
+ local q=learningMode.replay
+ if q.armed then q.armed=false;q.state="Replay test cancelled"
+ elseif not learningMode.privateSolo() then q.state="Blocked: private solo server cannot be verified"
+ elseif not learningMode.enabled or not learningMode.canWrite or not watching then q.state="Enable learning and local saving first"
+ else q.armed=true;q.attempted=false;q.readyAt=nil;q.state="Armed for one replay; waiting for Final Results" end
+ learningMode.render()
+end
+function learningMode.checkReplay(all,finalResults)
+ local q=learningMode.replay
+ if not q.armed then return end
+ if not learningMode.privateSolo() or not learningMode.enabled or not learningMode.canWrite then
+  q.armed=false;q.state="Stopped: private solo or saving condition lost";learningMode.render();return
+ end
+ if not finalResults then q.readyAt=nil;return end
+ local target=nil
+ for _,o in ipairs(all) do
+  if (o:IsA("TextLabel") or o:IsA("TextButton")) and words(o.Text)=="play again" and visibleRect(o) then
+   local b=o
+   while b and b~=parent and not b:IsA("GuiButton") do b=b.Parent end
+   if b and b:IsA("GuiButton") and b.Active and visibleRect(b) then
+    if target and target~=b then q.armed=false;q.state="Stopped: ambiguous replay buttons";learningMode.render();return end
+    target=b
+   end
+  end
+ end
+ if not target then q.readyAt=nil;return end
+ if not q.readyAt then q.readyAt=os.clock();q.state="Play Again detected; preparing one replay";learningMode.render();return end
+ if os.clock()-q.readyAt<1 then return end
+ q.armed=false;q.attempted=true
+ learningMode.save()
+ if learningMode.storage~="Saved locally" then q.state="Stopped: database save failed";learningMode.render();return end
+ -- One direct UI activation only, with no retries, no remotes, and no AFK bypass.
+ local ok,err=pcall(function()
+  assert(learningMode.privateSolo() and visibleRect(target),"Private server or replay button unavailable")
+  local x1,y1,x2,y2=visibleRect(target)
+  local x,y=math.floor((x1+x2)/2),math.floor((y1+y2)/2)
+  local hits=parent:GetGuiObjectsAtPosition(x,y)
+  assert(hits[1] and (hits[1]==target or hits[1]:IsDescendantOf(target)),"Replay button is covered; minimize AnimeHub")
+  local input=game:GetService("VirtualInputManager")
+  input:SendMouseButtonEvent(x,y,0,true,game,0)
+  input:SendMouseButtonEvent(x,y,0,false,game,0)
+ end)
+ q.state=ok and "One replay click sent; verify next round manually" or ("Replay blocked: "..tostring(err):sub(1,90))
+ learningMode.render()
+end
+text(pages.Learning,"Continuous learning works with recognition. Only revealed answers are saved.",0,0,446,52,12,C.muted)
+learningMode.toggle=button(pages.Learning,"Learning: ON",0,54,216,30,learningMode.toggleAction)
+button(pages.Learning,"Save database",230,54,216,30,function() learningMode.save();learningMode.render() end)
+learningMode.info=results(pages.Learning,90,150)
+learningMode.diagLabel=text(pages.Learning,"Current: Awaiting reveal",0,242,446,42,11,C.muted)
+learningMode.replayButton=button(pages.Learning,"Arm one replay",0,286,216,28,learningMode.replayAction)
+button(pages.Learning,"Clear current matches",230,286,216,28,function()
+ if reviewBusy then return end
+ for _,f in ipairs(found) do visualCache[f.key]=nil;recent[f.key]=nil end
+ persistRecent();jointReview=nil
 end)
-button(pages.Learning,"Save database",230,78,216,32,function() learningMode.save();learningMode.render() end)
-learningMode.info=results(pages.Learning,120,166)
-learningMode.diagLabel=text(pages.Learning,"Current: Learning off",0,288,446,60,11,C.muted)
+learningMode.replayLabel=text(pages.Learning,learningMode.replay.state,0,316,446,32,11,C.muted)
 learningMode.render()
 
 local function scan()
@@ -1212,6 +1295,8 @@ local function scan()
  local all=parent:GetDescendants()
  local answer=nil
  local isCharacters=false
+ local finalResults,completed,difficulty=false,false,nil
+ local tierCount=0
  -- The screenshots show the answer field just below the four clue cards.
  -- Use the actual visible answer field if possible, not mouse calibration.
  for _,o in ipairs(all) do
@@ -1219,12 +1304,25 @@ local function scan()
    local ph=words(o.PlaceholderText)
    if ph:find("type the anime",1,true) and visibleRect(o) then answer=o end
   elseif o:IsA("TextLabel") or o:IsA("TextButton") then
-   if words(o.Text)=="characters" and visibleRect(o) then isCharacters=true end
+   local x1,y1,x2,y2=visibleRect(o)
+   if x1 then
+    local w=words(o.Text)
+    if w=="characters" then isCharacters=true end
+    if w=="final results" then finalResults=true end
+    if w=="missed" or w=="correct" then completed=true end
+    if learningMode.tierTargets[w] and (x1+x2)/2>=v.X*.75 and (y1+y2)/2<=v.Y*.22 then
+     if difficulty~=w then tierCount+=1;difficulty=w end
+    end
+   end
   end
  end
- if learningMode.enabled then
-  learningMode.observe(all,v,answer,isCharacters)
-  status.Text="LEARNING | "..learningMode.count.." portrait IDs | no recognition requests"
+ if tierCount~=1 then difficulty=nil end
+ learningMode.revealActive=completed or finalResults
+ if learningMode.enabled then learningMode.observe(all,v,answer,isCharacters,difficulty) end
+ learningMode.checkReplay(all,finalResults)
+ if learningMode.revealActive then
+  found={};activeAssets={};signature="";identifyNext=false;update()
+  status.Text=(finalResults and "FINAL RESULTS" or "REVEAL").." | "..learningMode.count.." saved portraits | "..learningMode.replay.state
   return
  end
  local nextFound={}
@@ -1430,7 +1528,7 @@ function connection.connect(url,token,saveRequested)
     relay.state="Deploy V14.4 AnimeTrace Worker first";relay.token="";return
    end
    relay.enabled=true
-   autoMode.allowed=data.automationAllowed==true;autoMode.enabled=autoMode.allowed and not learningMode.enabled;autoMode.stopReason=""
+   autoMode.allowed=data.automationAllowed==true;autoMode.enabled=autoMode.allowed;autoMode.stopReason=""
    if saveRequested and connection.remember then connection.save(url,token) end
    relayToken.PlaceholderText=connection.saved and "Saved token (not displayed)" or "Private ANIMEHUB_TOKEN"
    relay.state=data.gemini and "Relay connected | checking AnimeTrace..." or "Relay connected | Gemini key missing"

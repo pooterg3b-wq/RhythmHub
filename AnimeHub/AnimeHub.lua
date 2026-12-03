@@ -1,4 +1,4 @@
--- AnimeHub V14 | Cloudflare vision | reference and authorized practice clue watcher.
+-- AnimeHub V14.1 | Cloudflare vision | reference and authorized practice clue watcher.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -79,7 +79,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V14",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V14.1",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -603,7 +603,8 @@ local function captureReviewImage(f)
   return encodeRGB(pixels,W,H,x,y,w,h)
  end)
  if img then pcall(function()img:Destroy()end) end
- return ok and payload or nil
+ if ok and payload then return payload end
+ return nil,ok and "Unsupported image or crop" or tostring(payload):sub(1,150)
 end
 local function compareVisible()
  if reviewBusy then return end
@@ -619,12 +620,13 @@ local function compareVisible()
  task.spawn(function()
   local ok,err=pcall(function()
    local images,keys={},{}
+   local recognitionMs,translationMs=0,0
    for _,f in ipairs(snapshot) do
     if not current() then return end
     if f.assetId and not confirmed[f.key] and not (visualCache[f.key] and visualCache[f.key].trace) then
-     local p=captureReviewImage(f)
+     local p,problem=captureReviewImage(f)
      if p then images[#images+1]=p;keys[#keys+1]=f.key
-     else visualCache[f.key]={state="Image pixels unavailable"} end
+     else visualCache[f.key]={state="Pixel capture: "..tostring(problem or "unavailable")} end
     end
    end
    if not current() then return end
@@ -635,13 +637,18 @@ local function compareVisible()
     local data,problem=relayRequest("/recognize","POST",{images=images})
     if not current() then return end
     if not data or type(data.results)~="table" then jointReview={signature=group,message="Recognition: "..tostring(problem or "invalid reply")};return end
+    recognitionMs=tonumber(data.ms) or 0
     for i,k in ipairs(keys) do
      local v=data.results[i]
      if type(v)=="table" and type(v.candidates)=="table" then
       local list={}
       for _,p in ipairs(v.candidates) do if validPair(p) and #list<3 then list[#list+1]={anime=p.anime,character=p.character} end end
       visualCache[k]={trace=true,raw=list,uncertain=v.uncertain~=false,state=#list>0 and "AnimeTrace match" or "No character detected",timing=tonumber(v.ms)}
-     else visualCache[k]={state=type(v)=="table" and tostring(v.error or "No result") or "No result"} end
+     else
+      local stageName=type(v)=="table" and tostring(v.stage or "Recognition") or "Recognition"
+      local problem=type(v)=="table" and tostring(v.error or "No result") or "No result"
+      visualCache[k]={state=stageName..": "..problem,timing=type(v)=="table" and tonumber(v.ms) or nil}
+     end
     end
    end
    local missing,seen={},{}
@@ -666,6 +673,7 @@ local function compareVisible()
     local data,problem=relayRequest("/translate","POST",{pairs=missing})
     if not current() then return end
     if data and type(data.translations)=="table" then
+     translationMs=tonumber(data.ms) or 0
      for _,t in ipairs(data.translations) do
       if validPair(t) and validPair(t.source) and seen[pairKey(t.source)] then translations[pairKey(t.source)]=t end
      end
@@ -674,14 +682,31 @@ local function compareVisible()
     else warning="Translation unavailable: "..tostring(problem or "invalid reply") end
     rebuild()
    end
-   jointReview={signature=group,completed=true,message=warning~="" and warning or "Recognition finished. Click a portrait for original names and alternatives."}
+   local matched,english,failed=0,0,0
+   local firstError=nil
+   for _,f in ipairs(snapshot) do
+    local v=visualCache[f.key]
+    if confirmed[f.key] then matched+=1;english+=1
+    elseif v and v.matches and v.matches[1] then
+     matched+=1;if v.matches[1].translated then english+=1 end
+    else failed+=1;firstError=firstError or (v and v.state or "No readable result") end
+   end
+   local timings=("Trace %.1fs | Translation %.1fs"):format(recognitionMs/1000,translationMs/1000)
+   local message
+   if matched==0 then message="No matches: "..tostring(firstError or "Unknown")
+   else
+    message=("Matched %d/%d | English %d/%d"):format(matched,#snapshot,english,matched)
+    if failed>0 then message=message.." | "..tostring(firstError) end
+   end
+   if warning~="" then message=message.." | "..warning end
+   jointReview={signature=group,completed=true,message=message.."\n"..timings}
   end)
   if not ok and current() then jointReview={signature=group,message="Review failed: "..tostring(err):sub(1,100)} end
   reviewBusy=false
  end)
 end
 local result=text(auto,"Waiting for a visible practice question...",0,75,446,54,17,C.white)
-text(auto,"ANIMETRACE / ENGLISH NAMES",0,0,290,20,11,C.muted)
+text(auto,"ANIMETRACE / DIAGNOSTICS",0,0,290,20,11,C.muted)
 button(auto,"Identify cards",302,0,144,24,compareVisible)
 local monitorBtn
 local panels={}
@@ -708,7 +733,7 @@ for i=1,4 do
    for j,m in ipairs(v.matches) do
     detail=detail.."\n"..j..". "..m.character.." / "..m.anime..(m.translated and "" or " (original; translation pending)").."\nOriginal: "..m.originalCharacter.." / "..m.originalAnime
    end
-  elseif v then detail="\n"..tostring(v.state) end
+  elseif v then detail="\n"..tostring(v.state)..(v.timing and ("\nRecognition: "..string.format("%.1fs",v.timing/1000)) or "") end
   refreshLibrary("Selected image "..index..". Enter only a verified answer."..detail)
   show("Clues")
  end)
@@ -757,7 +782,7 @@ local function update()
      end
     end
    elseif f.assetId then
-    panel.caption.Text="Unidentified\n"..progressText(f)
+    panel.caption.Text="Unidentified\n"..progressText(f):sub(1,100)
    else panel.caption.Text="Unknown image ID" end
   end
  end
@@ -922,14 +947,14 @@ connectBtn=button(settings,"Connect AnimeTrace",0,240,216,29,function()
   local data,err=relayRequest("/health","GET")
   if not alive or generation~=relay.generation then return end
   if not data or not data.ok then relay.state="Connection failed: "..tostring(err or "invalid response");relay.token="";return end
-  if data.provider~="animetrace" or data.version~=14 then relay.state="Deploy V14 AnimeTrace Worker first";relay.token="";return end
+  if data.provider~="animetrace" or data.version~=14 or data.revision~=1 then relay.state="Deploy V14.1 AnimeTrace Worker first";relay.token="";return end
   relay.enabled=true
   relay.state=data.gemini and "AnimeTrace + English translation ready" or "AnimeTrace ready | Gemini key missing"
-  table.clear(visualCache);signature=""
+  jointReview=nil;signature=""
  end)
 end)
 button(settings,"Disconnect AI",230,240,216,29,function()
- relay.enabled=false;relay.generation+=1;relay.token="";relay.state="AI disconnected";table.clear(visualCache);signature=""
+ relay.enabled=false;relay.generation+=1;relay.token="";relay.state="AI disconnected";jointReview=nil;signature=""
 end)
 task.spawn(function() while alive do relayLabel.Text=relay.state.."\nOnly readable clue pixels are sent. Session limit: "..relay.used.."/"..relay.limit.." portrait queries (keep providers free).";task.wait(.5) end end)
 bind(UIS.InputBegan,function(i)

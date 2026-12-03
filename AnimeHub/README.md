@@ -1,14 +1,14 @@
-# AnimeHub V14 — AnimeTrace recognition and English names (authorized practice)
+# AnimeHub V14.1 — AnimeTrace recognition and English names (authorized practice)
 
 ## Upgrade
 1. Keep Cloudflare Workers and your Gemini API project on their free tiers, with Google billing disabled. The relay cannot verify billing or guarantee that a provider will remain free.
 2. In your existing Cloudflare Worker editor, replace all code with vision-worker.js from this directory and deploy. Keep ANIMEHUB_TOKEN and GEMINI_API_KEY as production secrets. The previous Workers AI binding is no longer used; it can remain configured.
-3. Run the same AnimeHub.lua loader and connect using your existing HTTPS Worker origin and private ANIMEHUB_TOKEN. The GUI should say V14; the health check requires relay protocol 14.
+3. Run the same AnimeHub.lua loader and connect using your existing HTTPS Worker origin and private ANIMEHUB_TOKEN. The GUI should say V14.1; the health check requires relay protocol 14, revision 1.
 4. In an authorized practice environment, choose **Identify cards** for the currently visible portraits. This explicit personal query sends up to four readable crops to AnimeTrace (two simultaneous upstream requests maximum). It never submits answers. New images are not sent automatically.
 5. Gemini receives only the returned character and work name pairs in a single text request (up to 12 uncached pairs). Click a portrait to inspect original names and up to three ranked alternatives. The translated names are model estimates; official English names are not guaranteed. If translation fails, the originals stay visible; press Identify cards again to retry missing translations without rerunning successful recognition. Clear current matches only when you want a fresh lookup.
 
 ## Recognition and caching
-- AnimeTrace is the sole external recognition provider. Uses documented multipart POST /v1/search and dynamically checks the enabled default recognition model using /v1/model/list. No hard-coded model ID. Low-confidence and multiple detections are marked uncertain. No automatic retries, scraping or hidden data access.
+- AnimeTrace is the sole external recognition provider. Uses documented JSON Base64 POST /v1/search and dynamically checks the enabled default recognition model using /v1/model/list. No hard-coded model ID. Low-confidence and multiple detections are marked uncertain. No automatic retries, scraping or hidden data access.
 - Gemini 3.5 Flash-Lite only translates names, never receives portraits, and is prompted to preserve the original identities. Translation responses are validated and paired by input index; this cannot guarantee that translations are semantically correct.
 - English translations are cached in Worker memory and, where the authorized client host supports local files, in AnimeHub_English_V14.json. No credentials or image data are written to that file. Existing confirmed references in AnimeHub_Confirmed_V12.json are preserved. No model recognition is automatically confirmed.
 - User-initiated queries are bounded to 8 portraits per minute per Worker isolate and 100 per client session, with up to 6 translation requests per minute per isolate. These are local safeguards, not provider quota guarantees. Stop on provider rate limits; no quota bypass.
@@ -19,3 +19,8 @@
 - Source tests cover response parsing, uncertainty, quota errors, and translation ID validation. Neither live authenticated service requests nor client execution have been tested for this release.
 
 Anime Offline Database (cedya77/manami-project), ODbL 1.0 / DbCL 1.0: https://github.com/cedya77/anime-offline-database.
+
+## V14.1 diagnostics and convenience
+- Connecting checks upstream model-list reachability separately from Worker authentication. It does not prove a successful image recognition or translation. Error stages and recognition/translation timings appear in the UI; failed recognition no longer reports success. Click a portrait to read its full error. Redirects are reported, not followed. No automatic retries on service limits.
+- Existing confirmed and session-cached matches display automatically. Clicking Identify cards before portraits appear arms a single query for the next visible group; clicking again before portraits appear cancels it. Pausing or disconnecting disarms it. New groups are not continuously uploaded, consistent with the service's restriction on systematic automated access.
+- Worker syntax and simulated recognition success, empty results, invalid pixels, network failure, redirects, HTTP errors and quota handling were checked. Actual Cloudflare-to-AnimeTrace connectivity, PNG decoding by the upstream provider, and client execution remain unverified.

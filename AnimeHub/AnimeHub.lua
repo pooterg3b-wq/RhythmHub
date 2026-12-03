@@ -1,4 +1,4 @@
--- AnimeHub V14.5 | Cloudflare vision | reference and authorized practice clue watcher.
+-- AnimeHub V14.6 | Cloudflare vision | reference and authorized practice clue watcher.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -79,7 +79,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V14.5",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V14.6",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -1138,48 +1138,148 @@ button(pr,"New question",301,150,145,32,advance)
 local settings=pages.Settings
 local characterCount=0;local castCount=0
 for _,a in ipairs(db) do characterCount+=#a.characters;if #a.characters>0 then castCount+=1 end end
-local catalogLabel=text(settings,#db.." bundled titles | "..characterCount.." character names\n"..catalogState.."\nNot the verified Roblox question list.",0,0,446,75,14)
+local catalogLabel=text(settings,#db.." bundled titles | "..characterCount.." character names\n"..catalogState.."\nNot the verified Roblox question list.",0,0,446,48,12)
 task.spawn(function() while alive do catalogLabel.Text=#db.." bundled titles | "..characterCount.." character-name entries\n"..catalogState.."\nNot the verified Roblox question list.";task.wait(1) end end)
 local keyBtn
-keyBtn=button(settings,"Menu key: RightShift",0,84,446,33,function() rebinding=true;keyBtn.Text="Press a key (Esc cancels)" end)
-button(settings,"Restore default shortcut",0,126,446,33,function() key=Enum.KeyCode.RightShift;rebinding=false;keyBtn.Text="Menu key: "..key.Name end)
-local relayURL=field(settings,"HTTPS vision relay URL",0,164,446,32)
-local relayToken=field(settings,"Private ANIMEHUB_TOKEN",0,202,446,32)
-local relayLabel=text(settings,relay.state,0,274,446,68,12,C.muted)
-local connectBtn
-connectBtn=button(settings,"Connect AnimeTrace",0,240,216,29,function()
- if relay.enabled then relay.state="AI already connected";return end
- local url=trim(relayURL.Text):gsub("/+$","")
- local token=trim(relayToken.Text)
- if not url:match("^https://[%w%.%-]+$") or #token<24 then relay.state="Enter your HTTPS worker origin and private token.";return end
- relay.url=url;relay.token=token
- relayToken.Text=""
+keyBtn=button(settings,"Menu key: RightShift",0,54,216,29,function() rebinding=true;keyBtn.Text="Press a key (Esc cancels)" end)
+button(settings,"Restore default shortcut",230,54,216,29,function() key=Enum.KeyCode.RightShift;rebinding=false;keyBtn.Text="Menu key: "..key.Name end)
+-- Credentials are opt-in local plaintext storage; never embedded in source or published.
+local connection={file="AnimeHub_Connection_V146.json",remember=false,saved=nil,busy=false,
+ supported=type(readfile)=="function" and type(writefile)=="function",note=""}
+function connection.valid(url,token)
+ return type(url)=="string" and #url<=253 and url:match("^https://[%w%.%-]+$")~=nil
+  and type(token)=="string" and #token>=24 and #token<=1024 and not token:find("[%c%s]")
+end
+function connection.load()
+ if not connection.supported then connection.note="Local storage unavailable; manual connection only.";return end
+ local ok,raw=pcall(readfile,connection.file)
+ if not ok then return end
+ if type(raw)~="string" or #raw>4096 then connection.note="Saved connection invalid; enter credentials again.";return end
+ local decoded,v=pcall(function()return Http:JSONDecode(raw)end)
+ if not decoded or type(v)~="table" then connection.note="Saved connection invalid; enter credentials again.";return end
+ if v.forgotten==true then return end
+ if v.version~=1 or v.remember~=true or not connection.valid(v.url,v.token) then
+  connection.note="Saved connection invalid; enter credentials again.";return
+ end
+ connection.saved={url=v.url,token=v.token};connection.remember=true
+ connection.note="Saved locally (unencrypted)."
+end
+function connection.save(url,token)
+ if not connection.supported then return false end
+ local ok,result=pcall(function()
+  local raw=Http:JSONEncode({version=1,remember=true,url=url,token=token})
+  writefile(connection.file,raw)
+  local verified=Http:JSONDecode(readfile(connection.file))
+  return type(verified)=="table" and verified.version==1 and verified.remember==true and verified.url==url and verified.token==token
+ end)
+ if ok and result then
+  connection.saved={url=url,token=token};connection.note="Saved locally (unencrypted).";return true
+ end
+ connection.note="Could not verify save; re-enter next launch if needed."
+ return false
+end
+function connection.forget()
+ connection.saved=nil;connection.remember=false
+ if not connection.supported then connection.note="Local storage unavailable.";return false end
+ -- Clear the contents first, then remove the file when the host supports deletion.
+ local ok,result=pcall(function()
+  writefile(connection.file,Http:JSONEncode({version=1,forgotten=true}))
+  local v=Http:JSONDecode(readfile(connection.file))
+  return type(v)=="table" and v.forgotten==true and v.token==nil
+ end)
+ if ok and result then
+  if type(delfile)=="function" then pcall(delfile,connection.file) end
+  connection.note="Saved credentials cleared.";return true
+ end
+ -- A failed overwrite may still allow deletion. Verify absence if possible.
+ if type(delfile)=="function" and type(isfile)=="function" then
+  pcall(delfile,connection.file)
+  local checked,exists=pcall(isfile,connection.file)
+  if checked and exists==false then connection.note="Saved credentials cleared.";return true end
+ end
+ connection.note="Could not clear saved file. Delete it in your host's workspace."
+ return false
+end
+connection.load()
+local relayURL=field(settings,"HTTPS vision relay URL",0,90,446,32)
+local relayToken=field(settings,"Private ANIMEHUB_TOKEN",0,128,446,32)
+local relayLabel=text(settings,relay.state,0,268,446,80,11,C.muted)
+if connection.saved then relayURL.Text=connection.saved.url;relayToken.PlaceholderText="Saved token (not displayed)" end
+function connection.disconnect()
+ relay.enabled=false;relay.generation+=1;relay.token="";relay.url="";connection.busy=false
+ relay.state="AI disconnected";identifyNext=false;autoMode.enabled=false;autoMode.allowed=false;jointReview=nil;signature=""
+end
+function connection.connect(url,token,saveRequested)
+ if connection.busy or relay.enabled then
+  relay.state=connection.busy and "Connecting..." or "Already connected; disconnect to change settings."
+  return
+ end
+ if not connection.valid(url,token) then relay.state="Enter HTTPS Worker origin and a valid private token (24+ characters).";return end
+ connection.busy=true;relay.url=url;relay.token=token;relayURL.Text=url;relayToken.Text=""
  relay.generation+=1
  local generation=relay.generation
  relay.state="Testing private relay..."
  task.spawn(function()
-  local data,err=relayRequest("/health","GET")
-  if not alive or generation~=relay.generation then return end
-  if not data or not data.ok then relay.state="Connection failed: "..tostring(err or "invalid response");relay.token="";return end
-  if data.provider~="animetrace" or data.version~=14 or data.revision~=2 then relay.state="Deploy V14.4 AnimeTrace Worker first";relay.token="";return end
-  relay.enabled=true
-  autoMode.allowed=data.automationAllowed==true;autoMode.enabled=autoMode.allowed
-  relay.state=data.gemini and "Relay connected | checking AnimeTrace..." or "Relay connected | Gemini key missing"
-  jointReview=nil;signature=""
-  local diagnostic,issue=relayRequest("/diagnostics","GET")
-  if not alive or generation~=relay.generation then return end
-  if diagnostic and diagnostic.ok then
-   relay.state=("AnimeTrace reachable | %d enabled models | %.1fs"):format(tonumber(diagnostic.enabledModels) or 0,(tonumber(diagnostic.ms) or 0)/1000)
-   if not data.gemini then relay.state=relay.state.." | Gemini key missing" end
-  else
-   relay.state="AnimeTrace check failed: "..tostring(issue or (diagnostic and ("HTTP "..tostring(diagnostic.http or "?").." / models "..tostring(diagnostic.enabledModels or 0))) or "No reply")
+  local ok,problem=pcall(function()
+   local data,err=relayRequest("/health","GET")
+   if not alive or generation~=relay.generation then return end
+   if not data or not data.ok then
+    relay.state="Connection failed: "..tostring(err or "invalid response");relay.token="";return
+   end
+   if data.provider~="animetrace" or data.version~=14 or data.revision~=2 then
+    relay.state="Deploy V14.4 AnimeTrace Worker first";relay.token="";return
+   end
+   relay.enabled=true
+   autoMode.allowed=data.automationAllowed==true;autoMode.enabled=autoMode.allowed
+   if saveRequested and connection.remember then connection.save(url,token) end
+   relayToken.PlaceholderText=connection.saved and "Saved token (not displayed)" or "Private ANIMEHUB_TOKEN"
+   relay.state=data.gemini and "Relay connected | checking AnimeTrace..." or "Relay connected | Gemini key missing"
+   jointReview=nil;signature=""
+   local diagnostic,issue=relayRequest("/diagnostics","GET")
+   if not alive or generation~=relay.generation then return end
+   if diagnostic and diagnostic.ok then
+    relay.state=("AnimeTrace reachable | %d enabled models | %.1fs"):format(tonumber(diagnostic.enabledModels) or 0,(tonumber(diagnostic.ms) or 0)/1000)
+    if not data.gemini then relay.state=relay.state.." | Gemini key missing" end
+   else
+    relay.state="AnimeTrace check failed: "..tostring(issue or (diagnostic and ("HTTP "..tostring(diagnostic.http or "?").." / models "..tostring(diagnostic.enabledModels or 0))) or "No reply")
+   end
+  end)
+  if alive and generation==relay.generation then
+   connection.busy=false
+   if not ok then
+    relay.state="Connection check failed."
+    if not relay.enabled then relay.token="" end
+   end
   end
  end)
+end
+connection.rememberBtn=button(settings,"Remember: OFF",0,166,216,29,function()
+ if not connection.supported then connection.note="Local storage unavailable; manual connection only.";return end
+ if connection.busy then return end
+ if connection.remember then
+  connection.forget();relayToken.PlaceholderText="Private ANIMEHUB_TOKEN"
+ else connection.remember=true;connection.note="Token saved unencrypted after successful connection." end
 end)
-button(settings,"Disconnect AI",230,240,216,29,function()
- relay.enabled=false;relay.generation+=1;relay.token="";relay.state="AI disconnected";identifyNext=false;autoMode.enabled=false;autoMode.allowed=false;jointReview=nil;signature=""
+button(settings,"Forget Credentials",230,166,216,29,function()
+ connection.disconnect();connection.forget()
+ relayURL.Text="";relayToken.Text="";relayToken.PlaceholderText="Private ANIMEHUB_TOKEN"
 end)
-task.spawn(function() while alive do relayLabel.Text=relay.state.."\nOnly readable clue pixels are sent. Session limit: "..relay.used.."/"..relay.limit.." portrait queries (keep providers free).";task.wait(.5) end end)
+connection.connectBtn=button(settings,"Connect AnimeTrace",0,204,216,29,function()
+ local url=trim(relayURL.Text):gsub("/+$","")
+ local token=trim(relayToken.Text)
+ if token=="" and connection.saved and url==connection.saved.url then token=connection.saved.token end
+ connection.connect(url,token,connection.remember)
+end)
+button(settings,"Disconnect AI",230,204,216,29,function()connection.disconnect()end)
+text(settings,"Remember stores your token unencrypted on this PC only.",0,238,446,25,11,C.muted)
+task.spawn(function()
+ while alive do
+  connection.rememberBtn.Text=connection.supported and (connection.remember and "Remember: ON" or "Remember: OFF") or "Remember unavailable"
+  connection.connectBtn.Text=connection.busy and "Connecting..." or (connection.remember and "Save & Connect" or "Connect AnimeTrace")
+  relayLabel.Text=relay.state.."\n"..connection.note.."\nPortrait queries: "..relay.used.."/"..relay.limit
+  task.wait(.25)
+ end
+end)
 bind(UIS.InputBegan,function(i)
  if i.UserInputType~=Enum.UserInputType.Keyboard or UIS:GetFocusedTextBox() then return end
  if rebinding then if i.KeyCode~=Enum.KeyCode.Escape and i.KeyCode~=Enum.KeyCode.Unknown then key=i.KeyCode end;rebinding=false;keyBtn.Text="Menu key: "..key.Name;return end
@@ -1189,3 +1289,8 @@ end)
 gui.Destroying:Connect(function() alive=false;for _,v in ipairs(con) do v:Disconnect() end;table.clear(con) end)
 search();advance();show("Auto")
 status.Text=#db.." titles | "..characterCount.." name entries | automatic watcher"
+if connection.saved then
+ task.defer(function()
+  if alive and connection.saved and connection.remember then connection.connect(connection.saved.url,connection.saved.token,false) end
+ end)
+end

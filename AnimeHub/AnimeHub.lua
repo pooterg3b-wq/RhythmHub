@@ -1,4 +1,4 @@
--- AnimeHub V14.4 | Cloudflare vision | reference and authorized practice clue watcher.
+-- AnimeHub V14.5 | Cloudflare vision | reference and authorized practice clue watcher.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -79,7 +79,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V14.4",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V14.5",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -666,29 +666,85 @@ local function relayRequest(path,method,data)
  if code~=200 or body.error then return nil,tostring(body.error or ("HTTP "..code)) end
  return body
 end
+-- Independent, bounded text-only translation queue. Recognition never waits for it.
+local textWork={queue={},pending={},attempted={},sentAt={},busy=false,lastMs=0,status="",generation=0}
+local function enqueueTranslation(p,manual)
+ if not validPair(p) or translations[pairKey(p)] or (resolveTitle(p) and asciiName(p.character)) then return end
+ local k=pairKey(p)
+ if textWork.pending[k] or (#textWork.queue>=24) or (not manual and textWork.attempted[k]) then return end
+ textWork.pending[k]=true;textWork.queue[#textWork.queue+1]=p
+end
+local function translationSlots()
+ local now=os.clock()
+ while textWork.sentAt[1] and now-textWork.sentAt[1]>=60 do table.remove(textWork.sentAt,1) end
+ return #textWork.sentAt<6
+end
+task.spawn(function()
+ while alive do
+  if textWork.generation~=relay.generation then
+   table.clear(textWork.queue);table.clear(textWork.pending);table.clear(textWork.attempted)
+   textWork.generation=relay.generation;textWork.status="";textWork.lastMs=0
+  end
+  if relay.enabled and #textWork.queue>0 and translationSlots() then
+   -- Brief coalescing window; a single new match does not wait for every portrait.
+   task.wait(.12)
+   local generation=relay.generation
+   if alive and relay.enabled and textWork.generation==generation then
+    local pairsToSend,seen={},{}
+    while #pairsToSend<4 and #textWork.queue>0 do
+     local p=table.remove(textWork.queue,1);local k=pairKey(p)
+     if not translations[k] and not (resolveTitle(p) and asciiName(p.character)) then
+      pairsToSend[#pairsToSend+1]=p;seen[k]=true;textWork.attempted[k]=true
+     else textWork.pending[k]=nil end
+    end
+    if #pairsToSend>0 then
+     textWork.busy=true;textWork.status="Translating "..#pairsToSend.." name(s)"
+     textWork.sentAt[#textWork.sentAt+1]=os.clock()
+     local started=os.clock()
+     local ok,data,problem=pcall(relayRequest,"/translate","POST",{pairs=pairsToSend})
+     if alive and generation==relay.generation then
+      textWork.lastMs=(os.clock()-started)*1000
+      if ok and data and type(data.translations)=="table" then
+       local changed=false
+       for _,t in ipairs(data.translations) do
+        if validPair(t) and validPair(t.source) and seen[pairKey(t.source)] then
+         translations[pairKey(t.source)]=t;learnTitle(t);changed=true
+        end
+       end
+       if changed then persistTranslations() end
+       textWork.status=type(data.warning)=="string" and data.warning or "English names updated"
+      else textWork.status="Translation unavailable: "..tostring(ok and problem or data):sub(1,110) end
+      for k in pairs(seen) do textWork.pending[k]=nil end
+     end
+     textWork.busy=false
+    end
+   end
+  else task.wait(.12) end
+ end
+end)
+-- Precompute two-character Base64 fragments. Same RGB bytes and dimensions.
 local alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local b64pairs={}
+for a=0,63 do for b=0,63 do b64pairs[a*64+b]=alphabet:sub(a+1,a+1)..alphabet:sub(b+1,b+1) end end
 local function encodeRGB(pixels,W,H,x0,y0,w,h)
  local scaleFactor=math.min(1,384/math.max(w,h))
  local outW=math.max(16,math.floor(w*scaleFactor))
  local outH=math.max(16,math.floor(h*scaleFactor))
- local rows={}
+ local rows=table.create(outH)
+ local offsets=table.create(outW)
+ for x=0,outW-1 do offsets[x+1]=math.clamp(math.floor(x0+(x+.5)*w/outW),0,W-1)*4 end
  for y=0,outH-1 do
-  local row={}
-  local py=math.clamp(math.floor(y0+(y+.5)*h/outH),0,H-1)
+  local row=table.create(outW)
+  local base=math.clamp(math.floor(y0+(y+.5)*h/outH),0,H-1)*W*4
   for x=0,outW-1 do
-   local px=math.clamp(math.floor(x0+(x+.5)*w/outW),0,W-1)
-   local p=(py*W+px)*4
+   local p=base+offsets[x+1]
    local red,green,blue=buffer.readu8(pixels,p),buffer.readu8(pixels,p+1),buffer.readu8(pixels,p+2)
    local alpha=buffer.readu8(pixels,p+3)/255
    if alpha<1 then red=math.floor(red*alpha+255*(1-alpha));green=math.floor(green*alpha+255*(1-alpha));blue=math.floor(blue*alpha+255*(1-alpha)) end
-   local a=math.floor(red/4)+1
-   local b=(red%4)*16+math.floor(green/16)+1
-   local c=(green%16)*4+math.floor(blue/64)+1
-   local d=blue%64+1
-   row[x+1]=alphabet:sub(a,a)..alphabet:sub(b,b)..alphabet:sub(c,c)..alphabet:sub(d,d)
+   row[x+1]=b64pairs[red*16+math.floor(green/16)]..b64pairs[(green%16)*256+blue]
   end
   rows[y+1]=table.concat(row)
-  if y%32==0 then task.wait() end
+  if y%32==31 then task.wait() end
  end
  return {width=outW,height=outH,rgb=table.concat(rows)}
 end
@@ -736,8 +792,8 @@ local function compareVisible(automatic)
  task.spawn(function()
   local ok,err=pcall(function()
    local images,keys={},{}
-   local recognitionMs,translationMs=0,0
-   local capacity=automatic and availablePortraitSlots() or 4
+   local recognitionMs=0
+   local capacity=automatic and math.min(2,availablePortraitSlots()) or 4
    for _,f in ipairs(snapshot) do
     if not active() or (automatic and not autoMode.enabled) then return end
     if #images>=capacity then break end
@@ -775,6 +831,7 @@ local function compareVisible(automatic)
       visualCache[k]={trace=true,raw=list,uncertain=v.uncertain~=false,state=#list>0 and "AnimeTrace match" or "No character detected",timing=tonumber(v.ms)}
       if #list>0 then recent[k]={raw=list,uncertain=v.uncertain~=false,at=os.time()} end
       materialize(visualCache[k])
+      if list[1] then enqueueTranslation(list[1],not automatic) end
      else
       local stageName=type(v)=="table" and tostring(v.stage or "Recognition") or "Recognition"
       local problem=type(v)=="table" and tostring(v.error or "No result") or "No result"
@@ -785,34 +842,12 @@ local function compareVisible(automatic)
    end
    if #images>0 then persistRecent() end
    if not active() then return end
-   local missing,seen={},{}
-   local function rebuild()
+   -- Previously recognized images can request missing English names with F6.
+   if not automatic then
     for _,f in ipairs(snapshot) do
      local v=visualCache[f.key]
-     if v and v.trace then
-      materialize(v)
-      local p=v.raw[1]
-      if p and not translations[pairKey(p)] and not (resolveTitle(p) and asciiName(p.character)) and not seen[pairKey(p)] and #missing<4 then
-       seen[pairKey(p)]=true;missing[#missing+1]=p
-      end
-     end
+     if v and v.trace and v.raw[1] then enqueueTranslation(v.raw[1],true) end
     end
-   end
-   rebuild()
-   local warning=""
-   if #missing>0 then
-    if current() then jointReview={signature=group,message="AnimeTrace finished; translating "..#missing.." names..."} end
-    local data,problem=relayRequest("/translate","POST",{pairs=missing})
-    if not alive or generation~=relay.generation then return end
-    if data and type(data.translations)=="table" then
-     translationMs=tonumber(data.ms) or 0
-     for _,t in ipairs(data.translations) do
-      if validPair(t) and validPair(t.source) and seen[pairKey(t.source)] then translations[pairKey(t.source)]=t;learnTitle(t) end
-     end
-     persistTranslations()
-     warning=type(data.warning)=="string" and data.warning or ""
-    else warning="Translation unavailable: "..tostring(problem or "invalid reply") end
-    rebuild()
    end
    if not current() then return end
    local matched,english,failed=0,0,0
@@ -824,14 +859,13 @@ local function compareVisible(automatic)
      matched+=1;if v.matches[1].titleEnglish then english+=1 end
     else failed+=1;firstError=firstError or (v and v.state or "No readable result") end
    end
-   local timings=("Trace %.1fs | Translation %.1fs"):format(recognitionMs/1000,translationMs/1000)
+   local timings=("Trace %.1fs | Last translation %.1fs"):format(recognitionMs/1000,textWork.lastMs/1000)
    local message
    if matched==0 then message="No matches: "..tostring(firstError or "Unknown")
    else
     message=("Matched %d/%d | English titles %d/%d"):format(matched,#snapshot,english,matched)
     if failed>0 then message=message.." | "..tostring(firstError) end
    end
-   if warning~="" then message=message.." | "..warning end
    jointReview={signature=group,completed=true,message=message.."\n"..timings}
   end)
   if not ok then
@@ -955,7 +989,9 @@ local function update()
   extra.Text="No reliable match | "..relay.state.."\nClick Identify cards to query AnimeTrace."
  end
  if jointReview and jointReview.signature==signature and #found>=1 then
-  extra.Text=tostring(jointReview.message):sub(1,220)
+  extra.Text=tostring(jointReview.message):sub(1,160)
+  if textWork.busy then extra.Text=extra.Text.." | Translating names"
+  elseif textWork.status~="" then extra.Text=extra.Text.." | "..textWork.status:sub(1,70) end
  end
 end
 monitorBtn=button(auto,"Pause watcher",0,30,216,32,function()
@@ -1038,7 +1074,9 @@ local function scan()
  update()
  if not answer then status.Text="AUTO | waiting for the anime answer box"
  elseif #found==0 then status.Text="AUTO | answer box detected; waiting for clue cards"
- elseif autoMode.enabled and reviewBusy then status.Text="AUTO | recognition / translation in progress"
+ elseif autoMode.enabled and reviewBusy then status.Text="AUTO | AnimeTrace recognition in progress"
+ elseif textWork.busy then status.Text="ENGLISH | "..textWork.status
+ elseif #textWork.queue>0 then status.Text="ENGLISH | queued names: "..#textWork.queue
  elseif autoMode.enabled and availablePortraitSlots()==0 then status.Text="AUTO | waiting for request rate limit"
  else status.Text=("AUTO | %d clue(s) | %s"):format(#found,isCharacters and "Characters" or "visible cards") end
 end

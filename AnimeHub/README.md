@@ -1,9 +1,9 @@
-# AnimeHub V14.6 — AnimeTrace recognition and English names (authorized practice)
+# AnimeHub V14.7 — AnimeTrace recognition and English names (authorized practice)
 
 ## Upgrade
 1. Keep Cloudflare Workers and your Gemini API project on their free tiers, with Google billing disabled. The relay cannot verify billing or guarantee that a provider will remain free.
 2. In your existing Cloudflare Worker editor, replace all code with vision-worker.js from this directory and deploy. Keep ANIMEHUB_TOKEN and GEMINI_API_KEY as production secrets. The previous Workers AI binding is no longer used; it can remain configured.
-3. Run the same AnimeHub.lua loader and connect using your existing HTTPS Worker origin and private ANIMEHUB_TOKEN. The GUI should say V14.6; the health check requires relay protocol 14, revision 1.
+3. Run the same AnimeHub.lua loader and connect using your existing HTTPS Worker origin and private ANIMEHUB_TOKEN. The GUI should say V14.7; the health check requires relay protocol 14, revision 1.
 4. In an authorized practice environment, choose **Identify cards** for the currently visible portraits. This explicit personal query sends up to four readable crops to AnimeTrace (two simultaneous upstream requests maximum). It never submits answers. New images are not sent automatically.
 5. Gemini receives only the returned character and work name pairs in a single text request (up to 12 uncached pairs). Click a portrait to inspect original names and up to three ranked alternatives. The translated names are model estimates; official English names are not guaranteed. If translation fails, the originals stay visible; press Identify cards again to retry missing translations without rerunning successful recognition. Clear current matches only when you want a fresh lookup.
 
@@ -46,3 +46,7 @@ Anime Offline Database (cedya77/manami-project), ODbL 1.0 / DbCL 1.0: https://gi
 - Client-only update; keep the existing V14.4 Worker. In Settings enter the HTTPS origin and private ANIMEHUB_TOKEN once, toggle Remember ON, and select Save & Connect. The client saves only after the authenticated health check verifies a compatible relay. Next launch loads the saved URL and token and connects automatically.
 - Credentials are stored as unencrypted JSON in the local host workspace file AnimeHub_Connection_V146.json, never committed to this repository. Other software/scripts with access to that workspace may be able to read it. Only enable Remember on a trusted private device and host. The GUI clears the token field after submission and does not redisplay saved tokens. Do not share this file. Forget Credentials disconnects, clears the fields, and attempts to erase the local saved token; the GUI reports if the erase cannot be verified. Disconnect alone keeps remembered credentials. Manual entry remains available if local file storage is unsupported or saving fails.
 - Source checks passed for opt-in, authenticated saving, exact URL matching, auto-connect, forgetting, and unchanged Worker protocol. Live filesystem and client execution are not yet tested.
+
+## V14.7 auto stability
+- Temporary network errors enter a 15-second cooldown; recognized service-busy and temporary relay-rate-limit errors enter a 65-second cooldown. Auto remains enabled and can process new visible images after the wait; submitted failed images are not automatically retried. F6 remains available for deliberate retries. Actual upstream quota exhaustion, authorization errors, unknown failures, and the session cap still stop Auto and show the reason. Image encoding/format failures need not stop future distinct portraits.
+- Pausing and resuming the watcher preserves the Auto setting. The cooldown and stop reason appear in the interface. Recognition and translation logic, stored connection credentials, and the V14.4 Worker protocol are unchanged. Source checks passed; actual Luau runtime and error recovery are not yet live-tested.

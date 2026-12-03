@@ -669,6 +669,10 @@ end
 -- Independent, bounded text-only translation queue. Recognition never waits for it.
 local textWork={queue={},pending={},attempted={},sentAt={},busy=false,lastMs=0,status="",generation=0}
 local function enqueueTranslation(p,manual)
+ if textWork.generation~=relay.generation then
+  table.clear(textWork.queue);table.clear(textWork.pending);table.clear(textWork.attempted)
+  textWork.generation=relay.generation;textWork.status="";textWork.lastMs=0
+ end
  if not validPair(p) or translations[pairKey(p)] or (resolveTitle(p) and asciiName(p.character)) then return end
  local k=pairKey(p)
  if textWork.pending[k] or (#textWork.queue>=24) or (not manual and textWork.attempted[k]) then return end
@@ -935,7 +939,7 @@ local function progressText(f)
 end
 local function update()
  local votes={}
- local matched=0
+ local matched,english=0,0
  for i=1,4 do
   local panel=panels[i];local f=found[i]
   panel.caption.TextColor3=C.muted
@@ -946,6 +950,7 @@ local function update()
    local list=candidates(f);local e=f.assetId and cache[f.assetId];local top=list[1]
    if top then
     matched+=1
+    if top.titleEnglish or top.verified then english+=1 end
     local tied=list[2] and top.score==list[2].score
     panel.caption.Text=(top.character or top.anime).."\n"..(tied and "Ambiguous" or (top.character and top.anime or top.source))..(top.certainty and ("\n"..(top.provider or "AI")..": "..top.certainty..(top.timing and (" "..top.timing:match("^[^ ]+")) or "")) or "")
     panel.caption.TextColor3=(top.verified and not tied) and green or amber
@@ -989,9 +994,14 @@ local function update()
   extra.Text="No reliable match | "..relay.state.."\nClick Identify cards to query AnimeTrace."
  end
  if jointReview and jointReview.signature==signature and #found>=1 then
-  extra.Text=tostring(jointReview.message):sub(1,160)
-  if textWork.busy then extra.Text=extra.Text.." | Translating names"
-  elseif textWork.status~="" then extra.Text=extra.Text.." | "..textWork.status:sub(1,70) end
+  if jointReview.completed then
+   extra.Text=("Matched %d/%d | English titles %d/%d"):format(matched,#found,english,matched)
+   if textWork.busy then extra.Text=extra.Text.." | Translating names"
+   elseif #textWork.queue>0 then extra.Text=extra.Text.." | Names queued"
+   elseif textWork.status~="" then extra.Text=extra.Text.." | "..textWork.status:sub(1,70) end
+   extra.Text=extra.Text..("\nLast translation %.1fs"):format(textWork.lastMs/1000)
+   if matched==0 then extra.Text=extra.Text.."\n"..tostring(jointReview.message):sub(1,100) end
+  else extra.Text=tostring(jointReview.message):sub(1,160) end
  end
 end
 monitorBtn=button(auto,"Pause watcher",0,30,216,32,function()
@@ -1062,6 +1072,12 @@ local function scan()
  end
  -- Respect the personal lookup rate limit; only query distinct visible uncached portraits.
  found=unique
+ if autoMode.enabled and relay.enabled then
+  for _,f in ipairs(found) do
+   local v=visualCache[f.key]
+   if v and v.trace and v.raw[1] then enqueueTranslation(v.raw[1],false) end
+  end
+ end
  if identifyNext and #found>0 and relay.enabled and not reviewBusy then identifyNext=false;compareVisible(false) end
  if autoMode.allowed and autoMode.enabled and relay.enabled and not reviewBusy and os.clock()-autoMode.stableAt>=0.4 then
   if availablePortraitSlots()>0 then
@@ -1076,7 +1092,7 @@ local function scan()
  elseif #found==0 then status.Text="AUTO | answer box detected; waiting for clue cards"
  elseif autoMode.enabled and reviewBusy then status.Text="AUTO | AnimeTrace recognition in progress"
  elseif textWork.busy then status.Text="ENGLISH | "..textWork.status
- elseif #textWork.queue>0 then status.Text="ENGLISH | queued names: "..#textWork.queue
+ elseif #textWork.queue>0 then status.Text=translationSlots() and ("ENGLISH | queued names: "..#textWork.queue) or "ENGLISH | waiting for translation rate limit"
  elseif autoMode.enabled and availablePortraitSlots()==0 then status.Text="AUTO | waiting for request rate limit"
  else status.Text=("AUTO | %d clue(s) | %s"):format(#found,isCharacters and "Characters" or "visible cards") end
 end

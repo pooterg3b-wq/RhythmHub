@@ -1,22 +1,22 @@
-# AnimeHub V11 — Gemini + Cloudflare vision (authorized practice)
+# AnimeHub V12 — Confirmed reference library and evidence-based recognition (authorized practice)
 
-## Upgrade from V10
-1. Keep the Gemini API project on the Free tier with billing disabled, and Cloudflare Workers on Free. Free model availability and quotas may change. The software cannot verify billing-plan status.
-2. In the existing Cloudflare Worker, keep ANIMEHUB_TOKEN and AI (Workers AI binding). Add GEMINI_API_KEY as a production Secret if not already present. No OpenAI key.
-3. Replace the entire Worker editor with vision-worker.js and deploy. Reload AnimeHub.lua in the authorized practice environment using the existing loader.
-4. Confirm V11 in the GUI, enter the existing Worker origin and private ANIMEHUB_TOKEN, then connect. Health verifies configuration presence, not a successful upstream inference or plan status. A missing Gemini key falls back to Cloudflare only.
-5. Test known images. The card displays the selected provider, model-estimated confidence and response time. Cloudflare Observability structured vision logs contain provider, result, character, anime, geminiMs, cloudflareMs, and overall aiMs when available. Never share credentials or unredacted built-in request headers.
+## Upgrade from V11
+1. Keep your Google API project on its Free tier (billing disabled) and Cloudflare Workers on Free. Neither plan can be verified by this script.
+2. In your existing Cloudflare Worker, replace the entire editor with this folder's vision-worker.js and deploy. Keep the existing ANIMEHUB_TOKEN and GEMINI_API_KEY production secrets and Workers AI binding AI.
+3. Reload AnimeHub.lua with the existing loadstring in an authorized practice environment. Confirm V12 in the header and connect with the existing Worker URL and private ANIMEHUB_TOKEN. Health checks configuration, not successful inference.
+4. Use Easy hints ON when practicing Easy difficulty. These are plausible popular series, NOT the game's confirmed 57-title roster. Turn hints OFF for other difficulties.
+5. Click a visible portrait in Auto to select its exact image key and open Clues. Once the answer has been independently verified, enter the anime title and optional character, then click Confirm & save. Never confirm an AI guess merely because it sounds plausible. Remove an incorrect entry using Clues > Remove.
 
-## Changes
-- Gemini 3.8 Flash is primary, with structured JSON output and low thinking. Google's published pricing lists a free tier: https://ai.google.dev/gemini-api/docs/pricing/
-- Existing Cloudflare Gemma 4 fallback on failed, timed-out, uncertain, or anime-only Gemini output. If both agree on the literal series name, a backup character may complete a Gemini anime-only result. No claim of agreement when both names were not checked. A high/medium Gemini character candidate otherwise returns directly.
-- Gemini has a 10-second fetch timeout and short per-isolate cooldown on errors (429: 60 seconds). Fallback can add latency; the Cloudflare binding and underlying client HTTP transport do not have forced cancellation.
-- 384-pixel maximum portrait side restored. Two image workers remain. In-session cache and retry remain.
-- Known title aliases are normalized and a uniquely matched bundled character conflicting with a known canonical series is flagged. Catalog is incomplete; this does not prove an identification correct.
-- Free-tier requests may be used by Google to improve products. Only permitted image pixels are intentionally transmitted; do not submit private or unauthorized artwork. Built-in request logs may contain identifiers.
-- No paid-only model or OpenAI endpoint. Free-plan status must be maintained by the account owner; not a hard code-enforced spending guarantee. No provider quota circumvention. If neither provider can supply a result the UI shows uncertainty or an error.
+## Recognition improvements
+- Confirmed references are checked first and do not require an AI request. Exact image asset and sprite crop keys distinguish images; a different rendition of the character is not guaranteed to match.
+- User-confirmed references persist in AnimeHub_Confirmed_V12.json if the host permits local file storage. Otherwise they remain session-only, as indicated by the UI. No keys, passwords, images or AI guesses are intentionally written to that file.
+- Candidate title hints include up to 45 confirmed and/or curated plausible titles. They are optional hints, not a hard allowlist, because the game roster is incomplete. More cast entries and aliases were added for Beastars, Jujutsu Kaisen, Demon Slayer, Kuroko's Basketball and Komi Can't Communicate.
+- Distinct visible cards vote on canonical anime titles, with manually confirmed references prioritized. A single model guess stays Unverified. A supported result needs a confirmed image or two supporting cards including at least one uniquely matched known character/title pair, and no equal-support conflict. Supported is not proof of correctness.
+- Gemini 3.8 Flash remains primary, with a shorter 5.5-second HTTP deadline and up to 256 output tokens; Cloudflare Gemma 4 remains backup. The shorter deadline and token cap can cause truncated or uncertain output; no actual speed benchmark was run. Existing two-worker processing and 384-pixel maximum input remain.
+- The Worker logs provider, candidate/uncertain result and timings. No user-supplied secret, image or request headers are intentionally logged by the structured recognition log. Built-in request logs may contain identifying headers; redact them before sharing.
 
-## Limitations
-Live model inference and recognition accuracy have not been tested from the GitHub upload. Two-provider fallback is not a dual-model agreement system. Multi-image joint inference, persistent confirmed-match storage, full character database coverage and OpenRouter are not implemented. Session request cap 100; relay throttle 12/minute per isolate, not a global quota. Each fallback can consume an additional AI request. Use only authorized practice/test images; no answer submission or image-permission bypass.
+## Limits
+No complete locked roster or external trained anime image classifier is included. Multi-card evidence aggregation is not joint multi-image model inference. No automatic collection from hidden game data, answer submission, or image-permission bypass. Local file persistence depends on the host. The code is not a hard spending cap: keep both services free; quotas and model availability can change. No paid provider fallback. Free-tier Google inputs may be used to improve products. Live runtime, accuracy and latency are not verified by GitHub uploads.
 
+Models and plans: https://ai.google.dev/gemini-api/docs/pricing/ and https://developers.cloudflare.com/workers-ai/platform/pricing/.
 Anime Offline Database (cedya77/manami-project), ODbL 1.0 / DbCL 1.0: https://github.com/cedya77/anime-offline-database.

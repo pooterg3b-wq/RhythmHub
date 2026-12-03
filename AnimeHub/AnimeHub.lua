@@ -1,4 +1,4 @@
--- AnimeHub V14.1 | Cloudflare vision | reference and authorized practice clue watcher.
+-- AnimeHub V14.2 | Cloudflare vision | reference and authorized practice clue watcher.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -79,7 +79,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V14.1",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V14.2",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -540,6 +540,103 @@ local function persistTranslations()
   writefile(translationFile,Http:JSONEncode(list))
  end)
 end
+-- Exact title translations, independent of recognition.
+local englishTitles={
+ ["咒术回战"]="Jujutsu Kaisen",["咒術迴戰"]="Jujutsu Kaisen",["呪術廻戦"]="Jujutsu Kaisen",
+ ["鬼灭之刃"]="Demon Slayer",["鬼滅之刃"]="Demon Slayer",["鬼滅の刃"]="Demon Slayer",
+ ["火影忍者"]="Naruto",["火影忍者疾风传"]="Naruto Shippuden",["火影忍者疾風傳"]="Naruto Shippuden",
+ ["海贼王"]="One Piece",["航海王"]="One Piece",["ワンピース"]="One Piece",
+ ["进击的巨人"]="Attack on Titan",["進撃の巨人"]="Attack on Titan",["進擊的巨人"]="Attack on Titan",
+ ["死亡笔记"]="Death Note",["死亡筆記"]="Death Note",["デスノート"]="Death Note",
+ ["龙珠"]="Dragon Ball",["七龍珠"]="Dragon Ball",["ドラゴンボール"]="Dragon Ball",["龙珠Z"]="Dragon Ball Z",["ドラゴンボールZ"]="Dragon Ball Z",
+ ["死神"]="Bleach",["我的英雄学院"]="My Hero Academia",["僕のヒーローアカデミア"]="My Hero Academia",
+ ["一拳超人"]="One Punch Man",["ワンパンマン"]="One Punch Man",["电锯人"]="Chainsaw Man",["チェンソーマン"]="Chainsaw Man",
+ ["东京喰种"]="Tokyo Ghoul",["東京喰種"]="Tokyo Ghoul",["全职猎人"]="Hunter x Hunter",["全職獵人"]="Hunter x Hunter",
+ ["黑色五叶草"]="Black Clover",["ブラッククローバー"]="Black Clover",["妖精的尾巴"]="Fairy Tail",
+ ["钢之炼金术师"]="Fullmetal Alchemist",["鋼の錬金術師"]="Fullmetal Alchemist",["钢之炼金术师FA"]="Fullmetal Alchemist: Brotherhood",
+ ["刀剑神域"]="Sword Art Online",["ソードアート・オンライン"]="Sword Art Online",
+ ["JOJO的奇妙冒险"]="JoJo's Bizarre Adventure",["JOJO的奇妙冒險"]="JoJo's Bizarre Adventure",["ジョジョの奇妙な冒険"]="JoJo's Bizarre Adventure",
+ ["间谍过家家"]="Spy x Family",["間諜家家酒"]="Spy x Family",
+ ["蓝色监狱"]="Blue Lock",["ブルーロック"]="Blue Lock",["排球少年"]="Haikyu!!",["ハイキュー!!"]="Haikyu!!",
+ ["黑子的篮球"]="Kuroko's Basketball",["黒子のバスケ"]="Kuroko's Basketball",["动物狂想曲"]="Beastars",
+ ["齐木楠雄的灾难"]="The Disastrous Life of Saiki K.",["斉木楠雄のΨ難"]="The Disastrous Life of Saiki K.",
+ ["古见同学有交流障碍症"]="Komi Can't Communicate",["古見さんは、コミュ症です。"]="Komi Can't Communicate",
+ ["灵能百分百"]="Mob Psycho 100",["モブサイコ100"]="Mob Psycho 100",
+ ["石纪元"]="Dr. Stone",["暗杀教室"]="Assassination Classroom",["暗殺教室"]="Assassination Classroom",
+ ["约定的梦幻岛"]="The Promised Neverland",["約束のネバーランド"]="The Promised Neverland",
+ ["文豪野犬"]="Bungo Stray Dogs",["文豪ストレイドッグス"]="Bungo Stray Dogs",
+ ["东京复仇者"]="Tokyo Revengers",["東京リベンジャーズ"]="Tokyo Revengers",
+ ["七大罪"]="The Seven Deadly Sins",["七つの大罪"]="The Seven Deadly Sins",
+ ["炎炎消防队"]="Fire Force",["炎炎ノ消防隊"]="Fire Force",["噬魂师"]="Soul Eater",["ソウルイーター"]="Soul Eater",
+ ["赛博朋克：边缘行者"]="Cyberpunk: Edgerunners",["サイバーパンク エッジランナーズ"]="Cyberpunk: Edgerunners",
+ ["我独自升级"]="Solo Leveling",["俺だけレベルアップな件"]="Solo Leveling",
+ ["葬送的芙莉莲"]="Frieren: Beyond Journey's End",["葬送のフリーレン"]="Frieren: Beyond Journey's End",
+ ["药屋少女的呢喃"]="The Apothecary Diaries",["薬屋のひとりごと"]="The Apothecary Diaries",
+ ["怪兽8号"]="Kaiju No. 8",["怪獣8号"]="Kaiju No. 8",["胆大党"]="Dandadan",["ダンダダン"]="Dandadan",
+ ["孤独摇滚"]="Bocchi the Rock!",["ぼっち・ざ・ろっく！"]="Bocchi the Rock!"
+}
+local learnedTitles={}
+local function learnTitle(t)
+ if validPair(t) and validPair(t.source) then
+  local k=t.source.anime
+  if learnedTitles[k]==nil then learnedTitles[k]=t.anime
+  elseif learnedTitles[k]~=t.anime then learnedTitles[k]=false end
+ end
+end
+for _,t in pairs(translations) do learnTitle(t) end
+local function asciiName(s) return type(s)=="string" and s~="" and not s:find("[\128-\255]") end
+local function resolveTitle(p)
+ local t=translations[pairKey(p)]
+ if t then return t.anime end
+ return englishTitles[p.anime] or learnedTitles[p.anime] or (asciiName(p.anime) and p.anime or nil)
+end
+local recognitionFile="AnimeHub_RecentMatches_V14.json"
+local recent={}
+local function restoreMatch(k,v)
+ if not validKey(k) or type(v)~="table" or type(v.raw)~="table" or #v.raw<1 then return end
+ local list={}
+ for _,p in ipairs(v.raw) do if validPair(p) and #list<3 then list[#list+1]={anime=p.anime,character=p.character} end end
+ if #list>0 then
+  local e={trace=true,raw=list,uncertain=v.uncertain~=false,state="Saved AnimeTrace match",timing=0}
+  visualCache[k]=e
+  recent[k]={raw=list,uncertain=e.uncertain,at=tonumber(v.at) or 0}
+ end
+end
+do
+ if type(readfile)=="function" then
+  local ok,raw=pcall(readfile,recognitionFile)
+  if ok and type(raw)=="string" and #raw<=1000000 then
+   local decoded,data=pcall(function()return Http:JSONDecode(raw)end)
+   if decoded and type(data)=="table" then
+    local n=0
+    for k,v in pairs(data) do restoreMatch(k,v);n+=1;if n>=250 then break end end
+   end
+  end
+ end
+end
+local function persistRecent()
+ if type(writefile)~="function" then return end
+ pcall(function()
+  local keys={}
+  for k,v in pairs(recent) do keys[#keys+1]=k end
+  table.sort(keys,function(a,b) return recent[a].at>recent[b].at end)
+  local out={}
+  for i=1,math.min(250,#keys) do out[keys[i]]=recent[keys[i]] end
+  writefile(recognitionFile,Http:JSONEncode(out))
+  for i=251,#keys do recent[keys[i]]=nil end
+ end)
+end
+local function materialize(v)
+ if not v or not v.trace then return end
+ v.matches={}
+ for i,p in ipairs(v.raw) do
+  local t=translations[pairKey(p)]
+  local title=resolveTitle(p)
+  local char=t and t.character or p.character
+  local characterEnglish=t~=nil or asciiName(p.character)
+  v.matches[#v.matches+1]={anime=title or p.anime,character=char,originalAnime=p.anime,originalCharacter=p.character,translated=characterEnglish and title~=nil,titleEnglish=title~=nil,score=i==1 and 45 or 15,source="AnimeTrace",certainty=(v.uncertain or i>1) and "low" or "medium",provider="AnimeTrace",rank=i}
+ end
+end
 local function stage(f,msg) local p=visualProgress[f.key];if p then p.message=msg end end
 -- Private session configuration. No credentials are written to GitHub or disk.
 local relay={url="",token="",enabled=false,generation=0,used=0,limit=100,state="AI relay not configured"}
@@ -650,6 +747,8 @@ local function compareVisible()
       local list={}
       for _,p in ipairs(v.candidates) do if validPair(p) and #list<3 then list[#list+1]={anime=p.anime,character=p.character} end end
       visualCache[k]={trace=true,raw=list,uncertain=v.uncertain~=false,state=#list>0 and "AnimeTrace match" or "No character detected",timing=tonumber(v.ms)}
+      if #list>0 then recent[k]={raw=list,uncertain=v.uncertain~=false,at=os.time()} end
+      materialize(visualCache[k])
      else
       local stageName=type(v)=="table" and tostring(v.stage or "Recognition") or "Recognition"
       local problem=type(v)=="table" and tostring(v.error or "No result") or "No result"
@@ -657,17 +756,16 @@ local function compareVisible()
      end
     end
    end
+   if #images>0 then persistRecent() end
    local missing,seen={},{}
    local function rebuild()
     for _,f in ipairs(snapshot) do
      local v=visualCache[f.key]
      if v and v.trace then
-      v.matches={}
-      for i,p in ipairs(v.raw) do
-       local t=translations[pairKey(p)]
-       local m={anime=t and t.anime or p.anime,character=t and t.character or p.character,originalAnime=p.anime,originalCharacter=p.character,translated=t~=nil,score=i==1 and 45 or 15,source="AnimeTrace",certainty=(v.uncertain or i>1) and "low" or "medium",provider="AnimeTrace",rank=i}
-       v.matches[#v.matches+1]=m
-       if not t and not seen[pairKey(p)] and #missing<12 then seen[pairKey(p)]=true;missing[#missing+1]=p end
+      materialize(v)
+      local p=v.raw[1]
+      if p and not translations[pairKey(p)] and not (resolveTitle(p) and asciiName(p.character)) and not seen[pairKey(p)] and #missing<4 then
+       seen[pairKey(p)]=true;missing[#missing+1]=p
       end
      end
     end
@@ -681,7 +779,7 @@ local function compareVisible()
     if data and type(data.translations)=="table" then
      translationMs=tonumber(data.ms) or 0
      for _,t in ipairs(data.translations) do
-      if validPair(t) and validPair(t.source) and seen[pairKey(t.source)] then translations[pairKey(t.source)]=t end
+      if validPair(t) and validPair(t.source) and seen[pairKey(t.source)] then translations[pairKey(t.source)]=t;learnTitle(t) end
      end
      persistTranslations()
      warning=type(data.warning)=="string" and data.warning or ""
@@ -694,14 +792,14 @@ local function compareVisible()
     local v=visualCache[f.key]
     if confirmed[f.key] then matched+=1;english+=1
     elseif v and v.matches and v.matches[1] then
-     matched+=1;if v.matches[1].translated then english+=1 end
+     matched+=1;if v.matches[1].titleEnglish then english+=1 end
     else failed+=1;firstError=firstError or (v and v.state or "No readable result") end
    end
    local timings=("Trace %.1fs | Translation %.1fs"):format(recognitionMs/1000,translationMs/1000)
    local message
    if matched==0 then message="No matches: "..tostring(firstError or "Unknown")
    else
-    message=("Matched %d/%d | English %d/%d"):format(matched,#snapshot,english,matched)
+    message=("Matched %d/%d | English titles %d/%d"):format(matched,#snapshot,english,matched)
     if failed>0 then message=message.." | "..tostring(firstError) end
    end
    if warning~="" then message=message.." | "..warning end
@@ -751,6 +849,7 @@ local function candidates(f)
  local verified=confirmed[f.key]
  if verified then return {{anime=verified.anime,character=verified.character~="" and verified.character or nil,score=100,source="Confirmed reference",verified=true}} end
  local v=visualCache[f.key]
+ if v and v.trace then materialize(v) end
  return v and v.matches or {}
 end
 local function progressText(f)
@@ -776,14 +875,14 @@ local function update()
     -- Multiple plausible candidates can corroborate each other across cards.
     local counted={}
     for _,m in ipairs(list) do
-     local k=m.translated or m.verified
+     local k=m.titleEnglish or m.verified
       k=k and norm(m.anime) or m.anime
      if k~="" and not counted[k] and m.score>=math.max(5,top.score-3) then
       counted[k]=true
       local v=votes[k] or {anime=m.anime,score=0,clues=0,confirmed=0,pairs=0}
       v.score+=m.score;v.clues+=1
       if m.verified then v.confirmed+=1 end
-      if m.source=="AnimeTrace" and m.certainty~="low" and m.translated then v.pairs+=1 end
+      if m.source=="AnimeTrace" and m.certainty~="low" and m.titleEnglish then v.pairs+=1 end
       votes[k]=v
      end
     end
@@ -822,7 +921,8 @@ monitorBtn=button(auto,"Pause watcher",0,30,216,32,function()
 end)
 button(auto,"Clear current matches",230,30,216,32,function()
  if reviewBusy then return end
- for _,f in ipairs(found) do visualCache[f.key]=nil end
+ for _,f in ipairs(found) do visualCache[f.key]=nil;recent[f.key]=nil end
+ persistRecent()
  jointReview=nil
 end)
 local function scan()

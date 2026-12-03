@@ -1,4 +1,4 @@
--- AnimeHub V15.1 EXPERIMENTAL | local post-question learning for authorized solo practice.
+-- AnimeHub V15.2 EXPERIMENTAL | local post-question learning for authorized solo practice.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -79,7 +79,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V15.1",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V15.2",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -453,7 +453,7 @@ task.spawn(function()
    catalogCount+=1;catalogAdd(a.title,a.title)
    if type(a.synonyms)=="table" then for _,alias in ipairs(a.synonyms) do if type(alias)=="string" and #alias<500 then catalogAdd(alias,a.title) end end end
   end
-  if i%350==0 then task.wait() end
+  if i%100==0 then task.wait() end
  end
  catalogState=tostring(catalogCount).." open catalog entries loaded | ODbL 1.0"
  -- Re-run failed name matches now that the additional titles are indexed.
@@ -482,10 +482,9 @@ local function metadataWorker()
    cache[n]={ok=assetName~="",at=os.clock(),name=assetName,matches=infer(assetName)}
    pending[n]=nil
    task.wait(.4)
-  else task.wait(.15) end
+  else task.wait(.5) end
  end
 end
-task.spawn(metadataWorker)
 task.spawn(metadataWorker)
 -- Small reference bank from the user's two gameplay screenshots, crop-only
 -- spatial color signatures; not a trained character classifier.
@@ -521,6 +520,28 @@ function learningMode.lookup(k)
  return nil
 end
 learningMode.tierTargets={easy=57,medium=49,hard=29,otaku=28}
+learningMode.perf={objects={},dirty=true,refreshAt=0,indexAt=0,active=false,renderAt=0}
+function learningMode.perfRelevant(o)
+ return o:IsA("TextBox") or o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("ImageLabel") or o:IsA("ImageButton")
+end
+function learningMode.perfObjects()
+ local p=learningMode.perf
+ local now=os.clock()
+ if p.dirty or now>=p.refreshAt then
+  local list={}
+  for _,o in ipairs(parent:GetDescendants()) do
+   if learningMode.perfRelevant(o) and not o:IsDescendantOf(gui) then list[#list+1]=o end
+  end
+  p.objects=list;p.dirty=false;p.refreshAt=now+5
+ end
+ return p.objects
+end
+bind(parent.DescendantAdded,function(o)
+ if learningMode.perfRelevant(o) and not o:IsDescendantOf(gui) then learningMode.perf.dirty=true end
+end)
+bind(parent.DescendantRemoving,function(o)
+ if learningMode.perfRelevant(o) and not o:IsDescendantOf(gui) then learningMode.perf.dirty=true end
+end)
 learningMode.index={counts={easy=52,medium=20,hard=4,otaku=0},file="AnimeHub_IndexProgress_V151.json",source="Initial counts supplied by player",candidate="",stableAt=0,writable=true}
 function learningMode.indexLoad()
  local p=learningMode.index
@@ -550,16 +571,23 @@ function learningMode.indexSave()
 end
 function learningMode.indexObserve(all)
  local p=learningMode.index
- local labels,heading={},false
+ local labels,heading,ratioCount={},false,0
  for _,o in ipairs(all) do
-  if (o:IsA("TextLabel") or o:IsA("TextButton")) and o.TextTransparency<.95 and visibleRect(o) then
+  if (o:IsA("TextLabel") or o:IsA("TextButton")) and o.TextTransparency<.95 then
    local s=tostring(o.Text or "")
-   local w=words(s)
-   if w=="index" or w=="anime index" or w=="anime series index" then heading=true end
-   labels[#labels+1]={o=o,s=s,w=w}
+   local low=s:lower()
+   local ratio=s:find("%d+%s*/%s*%d+")~=nil
+   if ratio or low:find("index",1,true) or low:find("easy",1,true) or low:find("medium",1,true) or low:find("hard",1,true) or low:find("otaku",1,true) then
+    if visibleRect(o) then
+     local w=words(s)
+     if w=="index" or w=="anime index" or w=="anime series index" then heading=true end
+     if ratio then ratioCount+=1 end
+     labels[#labels+1]={o=o,s=s,w=w}
+    end
+   end
   end
  end
- if not heading then p.candidate="";return end
+ if not heading or ratioCount<4 then p.candidate="";return end
  local observed,ambiguous={},false
  local function accept(t,n,d)
   n,d=tonumber(n),tonumber(d)
@@ -841,7 +869,7 @@ task.spawn(function()
      textWork.busy=false
     end
    end
-  else task.wait(.12) end
+  else task.wait(.4) end
  end
 end)
 -- Precompute two-character Base64 fragments. Same RGB bytes and dimensions.
@@ -1388,8 +1416,8 @@ learningMode.render()
 
 local function scan()
  local v=viewport()
- local all=parent:GetDescendants()
- learningMode.indexObserve(all)
+ local all=learningMode.perfObjects()
+ local perf=learningMode.perf
  local answer=nil
  local isCharacters=false
  local finalResults,completed,difficulty=false,false,nil
@@ -1400,28 +1428,57 @@ local function scan()
   if o:IsA("TextBox") then
    local ph=words(o.PlaceholderText)
    if ph:find("type the anime",1,true) and visibleRect(o) then answer=o end
-  elseif o:IsA("TextLabel") or o:IsA("TextButton") then
-   local x1,y1,x2,y2=visibleRect(o)
-   if x1 then
-    local w=words(o.Text)
-    if w=="characters" then isCharacters=true end
-    if w=="final results" then finalResults=true end
-    if w=="missed" or w=="correct" then completed=true end
-    if learningMode.tierTargets[w] and (x1+x2)/2>=v.X*.75 and (y1+y2)/2<=v.Y*.22 then
-     if difficulty~=w then tierCount+=1;difficulty=w end
+  elseif (o:IsA("TextLabel") or o:IsA("TextButton")) and o.TextTransparency<.95 then
+   local raw=tostring(o.Text or "")
+   if #raw<=40 then
+    local w=words(raw)
+    if w=="characters" or w=="final results" or w=="missed" or w=="correct" or learningMode.tierTargets[w] then
+     local x1,y1,x2,y2=visibleRect(o)
+     if x1 then
+      if w=="characters" then isCharacters=true end
+      if w=="final results" then finalResults=true end
+      if w=="missed" or w=="correct" then completed=true end
+      if learningMode.tierTargets[w] and (x1+x2)/2>=v.X*.75 and (y1+y2)/2<=v.Y*.22 then
+       if difficulty~=w then tierCount+=1;difficulty=w end
+      end
+     end
     end
    end
   end
  end
  if tierCount~=1 then difficulty=nil end
+ perf.active=(answer~=nil) or completed or finalResults or (isCharacters and difficulty~=nil)
  learningMode.revealActive=completed or finalResults
- if learningMode.enabled then learningMode.observe(all,v,answer,isCharacters,difficulty) end
- learningMode.checkReplay(all,finalResults)
+ if not perf.active and os.clock()>=perf.indexAt then
+  perf.indexAt=os.clock()+1.5
+  learningMode.indexObserve(all)
+ elseif perf.active then
+  learningMode.index.candidate=""
+ end
+ if learningMode.enabled then
+  if completed and isCharacters and not finalResults then
+   learningMode.observe(all,v,answer,isCharacters,difficulty)
+  else
+   learningMode.candidate="";learningMode.lastCommit=""
+   learningMode.diagnostic(finalResults and "Final results: no question collected" or "Waiting for completed Characters question",false)
+  end
+ end
+ if learningMode.replay.armed then learningMode.checkReplay(all,finalResults) end
  if learningMode.revealActive then
-  found={};activeAssets={};signature="";identifyNext=false;update()
+  local wasActive=#found>0 or signature~="" or not perf.cleared
+  found={};activeAssets={};signature="";identifyNext=false
+  if wasActive then update();perf.cleared=true end
   status.Text=(finalResults and "FINAL RESULTS" or "REVEAL").." | "..learningMode.count.." saved portraits | "..learningMode.replay.state
   return
  end
+ if not perf.active then
+  if #found>0 or signature~="" or not perf.cleared then
+   found={};activeAssets={};signature="";update();perf.cleared=true
+  end
+  status.Text="IDLE | low-power watcher | "..learningMode.count.." saved portraits"
+  return
+ end
+ perf.cleared=false
  local nextFound={}
  if answer then
   local ax,ay,ar=visibleRect(answer)
@@ -1495,9 +1552,9 @@ task.spawn(function()
  while alive do
   if watching then
    local ok,err=pcall(scan)
-   if not ok then status.Text="Watcher: "..tostring(err):sub(1,105);if learningMode.enabled then learningMode.diagnostic("Watcher error: "..tostring(err):sub(1,100),true) end end
+   if not ok then learningMode.perf.dirty=true;status.Text="Watcher: "..tostring(err):sub(1,105);if learningMode.enabled then learningMode.diagnostic("Watcher error: "..tostring(err):sub(1,100),true) end end
   end
-  task.wait(.40)
+  task.wait(watching and learningMode.perf.active and .40 or .75)
  end
 end)
 local pr=pages.Practice
@@ -1678,7 +1735,7 @@ task.spawn(function()
   connection.rememberBtn.Text=connection.supported and (connection.remember and "Remember: ON" or "Remember: OFF") or "Remember unavailable"
   connection.connectBtn.Text=connection.busy and "Connecting..." or (connection.remember and "Save & Connect" or "Connect AnimeTrace")
   relayLabel.Text=relay.state.."\n"..connection.note.."\nPortrait queries: "..relay.used.."/"..relay.limit
-  task.wait(.25)
+  task.wait(pages.Settings.Visible and .5 or 1.5)
  end
 end)
 bind(UIS.InputBegan,function(i)

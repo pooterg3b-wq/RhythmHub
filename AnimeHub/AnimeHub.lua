@@ -513,6 +513,7 @@ local visualProgress={}
 local portraitPayloads={}
 local jointReview=nil
 local reviewBusy=false
+local identifyNext=false
 local translationFile="AnimeHub_English_V14.json"
 local translations={}
 local function pairKey(p) return p.anime.."\t"..p.character end
@@ -608,9 +609,14 @@ local function captureReviewImage(f)
 end
 local function compareVisible()
  if reviewBusy then return end
- if not relay.enabled or not watching or #found<1 then
-  jointReview={signature=signature,message="Connect relay and select a visible practice question."};return
+ if not relay.enabled or not watching then
+  jointReview={signature=signature,message="Connect relay and resume watcher first."};return
  end
+ if #found<1 then
+  identifyNext=not identifyNext
+  return
+ end
+ identifyNext=false
  local snapshot=table.clone(found)
  local group=signature
  local generation=relay.generation
@@ -792,7 +798,7 @@ local function update()
  if #found==0 then
   result.Text=watching and "Waiting for a visible practice question..." or "Watcher paused."
   result.TextColor3=C.white
-  extra.Text="Choose Identify cards to make a personal recognition query."
+  extra.Text=identifyNext and "Next query armed: waiting for visible portraits." or "Identify cards queries now, or arms the next visible question."
  elseif ranked[1] then
   local first,second=ranked[1],ranked[2]
   local conflict=second and first.confirmed==second.confirmed and first.clues==second.clues
@@ -812,7 +818,7 @@ local function update()
 end
 monitorBtn=button(auto,"Pause watcher",0,30,216,32,function()
  watching=not watching;monitorBtn.Text=watching and "Pause watcher" or "Resume watcher"
- if not watching then found={};activeAssets={};signature="";update();status.Text="AUTO | paused" end
+ if not watching then identifyNext=false;found={};activeAssets={};signature="";update();status.Text="AUTO | paused" end
 end)
 button(auto,"Clear current matches",230,30,216,32,function()
  if reviewBusy then return end
@@ -875,8 +881,9 @@ local function scan()
   -- Discard queued lookups from the previous question, but keep completed cache entries.
   local keep={};for _,n in ipairs(queue) do if activeAssets[n] then keep[#keep+1]=n else queued[n]=nil end end;queue=keep
  end
- -- Recognition is only initiated by the user through Identify cards.
+ -- One explicit query may be armed before portraits appear. Never loop external recognition.
  found=unique
+ if identifyNext and #found>0 and relay.enabled and not reviewBusy then identifyNext=false;compareVisible() end
  update()
  if not answer then status.Text="AUTO | waiting for the anime answer box"
  elseif #found==0 then status.Text="AUTO | answer box detected; waiting for clue cards"
@@ -962,7 +969,7 @@ connectBtn=button(settings,"Connect AnimeTrace",0,240,216,29,function()
  end)
 end)
 button(settings,"Disconnect AI",230,240,216,29,function()
- relay.enabled=false;relay.generation+=1;relay.token="";relay.state="AI disconnected";jointReview=nil;signature=""
+ relay.enabled=false;relay.generation+=1;relay.token="";relay.state="AI disconnected";identifyNext=false;jointReview=nil;signature=""
 end)
 task.spawn(function() while alive do relayLabel.Text=relay.state.."\nOnly readable clue pixels are sent. Session limit: "..relay.used.."/"..relay.limit.." portrait queries (keep providers free).";task.wait(.5) end end)
 bind(UIS.InputBegan,function(i)

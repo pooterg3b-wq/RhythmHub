@@ -1,4 +1,4 @@
-// AnimeHub V14.1 AnimeTrace + Gemini text translation relay for authorized image identification.
+// AnimeHub V14.2 AnimeTrace + Gemini text translation relay for authorized image identification.
 // Deploy as a private Cloudflare Worker. Never commit actual secret values.
 const json=(obj,status=200)=>new Response(JSON.stringify(obj),{
  status,headers:{"Content-Type":"application/json","Cache-Control":"no-store"}});
@@ -149,7 +149,7 @@ export default {
   const path=new URL(req.url).pathname;
   if(!env.ANIMEHUB_TOKEN||env.ANIMEHUB_TOKEN.length<24)return json({error:"ANIMEHUB_TOKEN secret not configured"},503);
   if(!equal(req.headers.get("Authorization"),"Bearer "+env.ANIMEHUB_TOKEN))return json({error:"Unauthorized"},401);
-  if(path==="/health"&&req.method==="GET")return json({ok:true,provider:"animetrace",version:14,revision:1,gemini:!!env.GEMINI_API_KEY,model:GEMINI});
+  if(path==="/health"&&req.method==="GET")return json({ok:true,provider:"animetrace",version:14,revision:1,automationAllowed:env.ANIMETRACE_AUTOMATION_ALLOWED==="true",gemini:!!env.GEMINI_API_KEY,model:GEMINI});
   if(path==="/diagnostics"&&req.method==="GET"){
    const started=Date.now();
    try{
@@ -173,6 +173,7 @@ export default {
     const started=Date.now(),out=await translate(env,pairs);
     return json({...out,ms:Date.now()-started});
    }
+   if(body.automatic===true&&env.ANIMETRACE_AUTOMATION_ALLOWED!=="true")return json({error:"Automatic recognition requires provider authorization"},403);
    const images=body.images;
    if(!Array.isArray(images)||images.length<1||images.length>4)return json({error:"Expected 1-4 portraits"},400);
    if(Date.now()<traceUntil||traceCount+images.length>8)return json({error:"Recognition limit; retry later"},429);

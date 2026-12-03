@@ -1,4 +1,4 @@
--- AnimeHub V14.8.2 EXPERIMENTAL | local post-question learning for authorized solo practice.
+-- AnimeHub V14.9 EXPERIMENTAL | local post-question learning for authorized solo practice.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -79,7 +79,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V14.8.2",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V14.9",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -515,6 +515,11 @@ local jointReview=nil
 local reviewBusy=false
 local identifyNext=false
 local learningMode={enabled=false,file="AnimeHub_Learned_V148.json",entries={},count=0,rounds=0,dry=0,sessionNew=0,sessionRounds=0,notice="Ready for authorized solo practice.",storage="Not loaded",lastCommit="",lastCommitAt=0,candidate="",stableAt=0,canWrite=true}
+function learningMode.lookup(k)
+ local e=learningMode.entries[k]
+ if e and type(e.anime)=="string" and norm(e.anime)~="" and type(e.alternatives)=="table" and #e.alternatives==0 then return e end
+ return nil
+end
 local autoMode={allowed=false,enabled=false,seen={},stableAt=0,button=nil,sentAt={},cooldownUntil=0,lastError="",stopReason=""}
 function autoMode.failure(problem,stageName)
  local msg=tostring(problem or "Unknown recognition failure"):sub(1,160)
@@ -820,7 +825,7 @@ local function compareVisible(automatic)
    for _,f in ipairs(snapshot) do
     if not active() or (automatic and not autoMode.enabled) then return end
     if #images>=capacity then break end
-    if visibleKey(f.key) and f.assetId and not confirmed[f.key] and not (visualCache[f.key] and visualCache[f.key].trace) and (not automatic or not autoMode.seen[f.key]) then
+    if visibleKey(f.key) and f.assetId and not confirmed[f.key] and not learningMode.lookup(f.key) and not (visualCache[f.key] and visualCache[f.key].trace) and (not automatic or not autoMode.seen[f.key]) then
      local p,problem=captureReviewImage(f)
      if p and visibleKey(f.key) then images[#images+1]=p;keys[#keys+1]=f.key
      elseif not p and visibleKey(f.key) then visualCache[f.key]={state="Pixel capture: "..tostring(problem or "unavailable")} end
@@ -870,7 +875,7 @@ local function compareVisible(automatic)
    if not automatic then
     for _,f in ipairs(snapshot) do
      local v=visualCache[f.key]
-     if v and v.trace and v.raw[1] then enqueueTranslation(v.raw[1],true) end
+     if not confirmed[f.key] and not learningMode.lookup(f.key) and v and v.trace and v.raw[1] then enqueueTranslation(v.raw[1],true) end
     end
    end
    if not current() then return end
@@ -878,7 +883,7 @@ local function compareVisible(automatic)
    local firstError=nil
    for _,f in ipairs(snapshot) do
     local v=visualCache[f.key]
-    if confirmed[f.key] then matched+=1;english+=1
+    if confirmed[f.key] or learningMode.lookup(f.key) then matched+=1;english+=1
     elseif v and v.matches and v.matches[1] then
      matched+=1;if v.matches[1].titleEnglish then english+=1 end
     else failed+=1;firstError=firstError or (v and v.state or "No readable result") end
@@ -901,7 +906,7 @@ local function compareVisible(automatic)
  end)
 end
 local result=text(auto,"Waiting for a visible practice question...",0,75,446,54,17,C.white)
-text(auto,"ANIMETRACE",0,0,155,20,11,C.muted)
+text(auto,"LOCAL + ANIMETRACE",0,0,155,20,11,C.muted)
 autoMode.button=button(auto,"Auto: OFF",162,0,134,24,function()
  if not relay.enabled or not watching then
   jointReview={signature=signature,message="Connect AnimeTrace and resume watcher first."};return
@@ -933,7 +938,7 @@ for i=1,4 do
  bind(selectCard.Activated,function()
   local f=found[index];if not f then return end
   asset.Text=f.key
-  local known=confirmed[f.key]
+  local known=confirmed[f.key] or learningMode.lookup(f.key)
   answer.Text=known and known.anime or ""
   charField.Text=known and known.character or ""
   local v=visualCache[f.key]
@@ -953,6 +958,8 @@ local amber=Color3.fromRGB(245,201,110)
 local function candidates(f)
  local verified=confirmed[f.key]
  if verified then return {{anime=verified.anime,character=verified.character~="" and verified.character or nil,score=100,source="Confirmed reference",verified=true}} end
+ local learned=learningMode.lookup(f.key)
+ if learned then return {{anime=learned.anime,score=70,source="Local database",titleEnglish=true,learned=true}} end
  local v=visualCache[f.key]
  if v and v.trace then materialize(v) end
  return v and v.matches or {}
@@ -963,7 +970,7 @@ local function progressText(f)
 end
 local function update()
  local votes={}
- local matched,english=0,0
+ local matched,english,localHits,traceHits=0,0,0,0
  for i=1,4 do
   local panel=panels[i];local f=found[i]
   panel.caption.TextColor3=C.muted
@@ -974,6 +981,7 @@ local function update()
    local list=candidates(f);local e=f.assetId and cache[f.assetId];local top=list[1]
    if top then
     matched+=1
+    if top.learned or top.verified then localHits+=1 elseif top.source=="AnimeTrace" then traceHits+=1 end
     if top.titleEnglish or top.verified then english+=1 end
     local tied=list[2] and top.score==list[2].score
     panel.caption.Text=(top.character or top.anime).."\n"..(tied and "Ambiguous" or (top.character and top.anime or top.source))..(top.certainty and ("\n"..(top.provider or "AI")..": "..top.certainty..(top.timing and (" "..top.timing:match("^[^ ]+")) or "")) or "")
@@ -985,9 +993,10 @@ local function update()
       k=k and norm(m.anime) or m.anime
      if k~="" and not counted[k] and m.score>=math.max(5,top.score-3) then
       counted[k]=true
-      local v=votes[k] or {anime=m.anime,score=0,clues=0,confirmed=0,pairs=0}
+      local v=votes[k] or {anime=m.anime,score=0,clues=0,confirmed=0,pairs=0,learned=0}
       v.score+=m.score;v.clues+=1
       if m.verified then v.confirmed+=1 end
+      if m.learned then v.learned+=1 end
       if m.source=="AnimeTrace" and m.certainty~="low" and m.titleEnglish then v.pairs+=1 end
       votes[k]=v
      end
@@ -1007,19 +1016,19 @@ local function update()
  elseif ranked[1] then
   local first,second=ranked[1],ranked[2]
   local conflict=second and first.confirmed==second.confirmed and first.clues==second.clues
-  local supported=not conflict and (first.confirmed>0 or (first.clues>=2 and first.pairs>=1))
+  local supported=not conflict and (first.confirmed>0 or (first.clues>=2 and (first.pairs>=1 or first.learned>=2)))
   result.TextColor3=supported and green or amber
   result.Text=(supported and "Supported: " or "Unverified: ")..first.anime..(conflict and (" / "..second.anime) or "")
   local alts={};for i=2,math.min(3,#ranked) do alts[#alts+1]=ranked[i].anime end
-  extra.Text=("Support: %d/%d | Known pairs: %d | Saved: %d"):format(first.clues,#found,first.pairs,referenceCount())..(#alts>0 and ("\nOther: "..table.concat(alts," / ")) or "\nClick a portrait to confirm after checking.")
+  extra.Text=("Local: %d | AnimeTrace: %d | Unknown: %d"):format(localHits,traceHits,#found-matched)..("\nSupport %d/%d | Database %d"):format(first.clues,#found,learningMode.count)..(#alts>0 and (" | Other: "..table.concat(alts," / ")) or "")
  else
   result.TextColor3=amber
   result.Text="Unknown anime | "..#found.." visible clue(s)"
-  extra.Text="No reliable match | "..relay.state.."\nClick Identify cards to query AnimeTrace."
+  extra.Text=("Local: 0 | AnimeTrace: 0 | Unknown: %d\n"):format(#found)..relay.state
  end
  if jointReview and jointReview.signature==signature and #found>=1 then
   if jointReview.completed then
-   extra.Text=("Matched %d/%d | English titles %d/%d"):format(matched,#found,english,matched)
+   extra.Text=("Local: %d | AnimeTrace: %d | Unknown: %d"):format(localHits,traceHits,#found-matched)
    if textWork.busy then extra.Text=extra.Text.." | Translating names"
    elseif #textWork.queue>0 then extra.Text=extra.Text.." | Names queued"
    elseif textWork.status~="" then extra.Text=extra.Text.." | "..textWork.status:sub(1,70) end
@@ -1055,7 +1064,7 @@ function learningMode.load()
  if not parsed or type(data)~="table" or data.version~=1 or type(data.entries)~="table" then learningMode.canWrite=false;learningMode.storage="Invalid database; not overwritten";return end
  for k,e in pairs(data.entries) do
   if not validKey(k) or type(e)~="table" or type(e.anime)~="string" or #e.anime<1 or #e.anime>200 or learningMode.count>=20000 then
-   learningMode.canWrite=false;learningMode.storage="Invalid entry or capacity exceeded; original file preserved";return
+   learningMode.entries={};learningMode.count=0;learningMode.canWrite=false;learningMode.storage="Invalid entry or capacity exceeded; original file preserved";return
   end
   local alternatives={}
   if type(e.alternatives)=="table" then
@@ -1264,14 +1273,14 @@ local function scan()
  if autoMode.enabled and relay.enabled then
   for _,f in ipairs(found) do
    local v=visualCache[f.key]
-   if v and v.trace and v.raw[1] then enqueueTranslation(v.raw[1],false) end
+   if not confirmed[f.key] and not learningMode.lookup(f.key) and v and v.trace and v.raw[1] then enqueueTranslation(v.raw[1],false) end
   end
  end
  if identifyNext and #found>0 and relay.enabled and not reviewBusy then identifyNext=false;compareVisible(false) end
  if autoMode.allowed and autoMode.enabled and relay.enabled and not reviewBusy and os.clock()>=autoMode.cooldownUntil and os.clock()-autoMode.stableAt>=0.4 then
   if availablePortraitSlots()>0 then
    for _,f in ipairs(found) do
-    if f.assetId and not confirmed[f.key] and not visualCache[f.key] and not autoMode.seen[f.key] then compareVisible(true);break end
+    if f.assetId and not confirmed[f.key] and not learningMode.lookup(f.key) and not visualCache[f.key] and not autoMode.seen[f.key] then compareVisible(true);break end
    end
   end
  end

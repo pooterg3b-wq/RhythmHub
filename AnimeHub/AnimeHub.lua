@@ -1,4 +1,4 @@
--- AnimeHub V12 | Cloudflare vision | reference and authorized practice clue watcher.
+-- AnimeHub V12.1 | Cloudflare vision | reference and authorized practice clue watcher.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -79,7 +79,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V12",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V12.1",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -212,7 +212,7 @@ local auto=pages.Auto
 local watching=true
 local found={}
 local easyPriority=true
-local commonTitles={"Naruto","Naruto Shippuden","One Piece","Dragon Ball Z","Bleach","Hunter x Hunter","Death Note","Attack on Titan","Demon Slayer","Jujutsu Kaisen","My Hero Academia","One Punch Man","Chainsaw Man","Tokyo Ghoul","Black Clover","Fairy Tail","Fullmetal Alchemist: Brotherhood","Sword Art Online","JoJo\u0027s Bizarre Adventure","Spy x Family","Solo Leveling","Blue Lock","Haikyu!!","Kuroko\u0027s Basketball","Beastars","Pokémon","The Disastrous Life of Saiki K.","Komi Can\u0027t Communicate","Mob Psycho 100","Dr. Stone","Assassination Classroom","The Promised Neverland","Bungo Stray Dogs","Tokyo Revengers","The Seven Deadly Sins","Fire Force","Soul Eater","Cyberpunk: Edgerunners"}
+local commonTitles={"Naruto","Naruto Shippuden","One Piece","Dragon Ball Z","Bleach","Hunter x Hunter","Death Note","Attack on Titan","Demon Slayer","Jujutsu Kaisen","My Hero Academia","One Punch Man","Chainsaw Man","Tokyo Ghoul","Black Clover","Fairy Tail","Fullmetal Alchemist: Brotherhood","Sword Art Online","JoJo's Bizarre Adventure","Spy x Family","Solo Leveling","Blue Lock","Haikyu!!","Kuroko's Basketball","Beastars","Pokémon","The Disastrous Life of Saiki K.","Komi Can't Communicate","Mob Psycho 100","Dr. Stone","Assassination Classroom","The Promised Neverland","Bungo Stray Dogs","Tokyo Revengers","The Seven Deadly Sins","Fire Force","Soul Eater","Cyberpunk: Edgerunners"}
 local function titleHints()
  local list,seen={},{}
  local function add(a) if type(a)=="string" and #a<=200 and not seen[a:lower()] and #list<45 then seen[a:lower()]=true;list[#list+1]=a end end

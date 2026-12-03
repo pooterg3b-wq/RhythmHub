@@ -1,4 +1,4 @@
--- AnimeHub V6 | reference and authorized practice clue watcher.
+-- AnimeHub V7 | reference and authorized practice clue watcher.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -40,7 +40,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V6",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V7",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -349,7 +349,18 @@ local function catalogInfer(h)
  end
  return matches
 end
+-- Verified series from the answer reveal in the user's completed practice recording.
+-- Prefixes are the first 30 characters shown by V6, not inferred from generic names.
+local recordedNames={
+ ["assistant_bdd9a0215e8c1ee579c3"]={anime="Komi Can't Communicate",score=40,source="Recorded reference"},
+ ["assistant_bc3752fc1d0e9ec5bec1"]={anime="Komi Can't Communicate",score=40,source="Recorded reference"},
+ ["assistant_db763aa102f5b94ce8a1"]={anime="Komi Can't Communicate",character="Shousuke Komi",score=40,source="Recorded reference"},
+ ["assistant_bc137dc756dec031dc13"]={anime="Komi Can't Communicate",character="Hitohito Tadano",score=40,source="Recorded reference"},
+}
 local function infer(raw)
+ local prefix=tostring(raw or ""):lower():sub(1,30)
+ local known=recordedNames[prefix]
+ if known then return {known} end
  local h=words(raw);local hc=compact(raw)
  if h=="" then return {} end
  local foundMatches={}
@@ -439,6 +450,10 @@ task.spawn(metadataWorker)
 -- spatial color signatures; not a trained character classifier.
 local AssetService=game:GetService("AssetService")
 local refs={
+ {anime="Komi Can't Communicate",rgb="9abcbb866865855966ddddddbbbba9baaa87a87876dddfffa99866cbbfdddcc988eeefff556446878b99878446668988667446656a99435446557998777445877ba9446446557988877435445976656446446556654446444644544446446434"},
+ {anime="Komi Can't Communicate",rgb="dcbbbb444545655656656877dcba99333545544755544645dbbccc766545baadba766433dbbedddbb544cbaedccccbbb989769baa766445779a9aeddbac659769a9a668669989a89edecbdedeededdeededcddcddcedcdedeedeedeededcedde"},
+ {anime="Komi Can't Communicate",character="Shousuke Komi",rgb="44543433433433443443565643443443443443443443443543464554486798875676643499acbafedfedfedfededca9adeedddbaafedfededc77889ddbcccc99aecbecbecbdefeffb67988cbbfedfdcdcbaa9888555555445555555445555555"},
+ {anime="Komi Can't Communicate",character="Hitohito Tadano",rgb="555cba666777777ba9556455baadccdcceccedcdddccc667eeeeefeeefddfedfeffefeddedceddeddfdcfdcfdcfdddcb566dcbfdcfdcfdcfdccbb577345788eddedcedceddabb366446aabeeeb89967ededdd568878a9aedebaa857eeeccc557"},
  {anime="The Disastrous Life of Saiki K.",character="Aren Kuboyasu",rgb="767647646636636636636647646636646545545646636647435535ba9fdbfdba98545535645766ba9dbacbaba9a98535877aa9ecbdcacbacbacbaa889b98a9cbaedbecbfdbba86984b94a8487a98cb97884987b9498387387465666787a98ba9"},
  {anime="Naruto Shippuden",rgb="79a667667667667667667789667667667667667667667667667667666766866766667667667666866866b87a76667667556556755a76b77866555455344766eb9eb9eb9eb9334334789666b98da9da9987233456dddcccaaaa88a88677245355"},
  {anime="Naruto Shippuden",rgb="543654654654654654463242aabbbcccccccbbcaab242232aaabaacbabaabaaa99232232a88db9db9dbadb9987232353766db9da9db9ca9332222233888a87ca8ca8865666aaa222dcbca9b98b97a87ccc888233dddcbaca9ba9dccddd666bbb"},
@@ -503,11 +518,14 @@ local function visualMatch(f)
   table.sort(ranked,function(a,b)return a.d<b.d end)
   local first=ranked[1]
   if not first then return {state="No readable pixels"} end
-  local other=math.huge
-  for _,a in ipairs(ranked) do if a.ref.anime~=first.ref.anime then other=math.min(other,a.d) end end
+  local other=math.huge;local otherChar=math.huge
+  for _,a in ipairs(ranked) do
+   if a.ref.anime~=first.ref.anime then other=math.min(other,a.d) end
+   if a.ref.character~=first.ref.character then otherChar=math.min(otherChar,a.d) end
+  end
   -- Conservative threshold. Similar colors are not proof of identity.
   if first.d<=1.15 and other-first.d>=0.50 then
-   return {state="Reference image match",match={anime=first.ref.anime,character=first.ref.character,score=32,source="Screenshot reference"}}
+   return {state="Reference image match",match={anime=first.ref.anime,character=otherChar-first.d>=0.40 and first.ref.character or nil,score=32,source="Screenshot reference"}}
   end
   return {state="No visual reference match"}
  end)
@@ -554,9 +572,10 @@ local function candidates(f)
  local label=labels[f.key]
  if type(label)=="table" and label.anime then return {{anime=label.anime,character=label.character,score=35,source="Saved reference"}} end
  if type(memory[f.key])=="string" then return {{anime=memory[f.key],score=30,source="Saved reference"}} end
+ local e=f.assetId and cache[f.assetId]
+ if e and e.matches[1] and e.matches[1].source=="Recorded reference" then return e.matches end
  local v=visualCache[f.key]
  if v and v.match then return {v.match} end
- local e=f.assetId and cache[f.assetId]
  return e and e.matches or {}
 end
 local function update()
@@ -606,7 +625,7 @@ local function update()
  else
   result.TextColor3=amber
   result.Text="Unknown anime | "..#found.." visible clue(s)"
-  extra.Text="No reliable match | "..catalogState.."\nSeven exact-image references; pixel access must be permitted."
+  extra.Text="No reliable match | "..catalogState.."\nEleven reference images; unseen artwork can still be unknown."
  end
 end
 monitorBtn=button(auto,"Pause watcher",0,30,216,32,function()
@@ -726,7 +745,7 @@ task.spawn(function() while alive do catalogLabel.Text=#db.." bundled titles | "
 local keyBtn
 keyBtn=button(settings,"Menu key: RightShift",0,84,446,33,function() rebinding=true;keyBtn.Text="Press a key (Esc cancels)" end)
 button(settings,"Restore default shortcut",0,126,446,33,function() key=Enum.KeyCode.RightShift;rebinding=false;keyBtn.Text="Menu key: "..key.Name end)
-text(settings,"Lookup: enter multiple clues separated by commas.\nClues: exact matches only, manually supplied IDs.\nPractice: independent character-name quiz.\nAuto: four clues; title metadata and seven image references. Pixel access is permission-checked. No answer submission.\nCatalog: cedya77 / manami-project (ODbL 1.0).",0,171,446,147,13,C.muted)
+text(settings,"Lookup: enter multiple clues separated by commas.\nClues: exact matches only, manually supplied IDs.\nPractice: independent character-name quiz.\nAuto: four clues; eleven image references and four recorded asset-name prefixes. Pixel access is permission-checked. No answer submission.\nCatalog: cedya77 / manami-project (ODbL 1.0).",0,171,446,147,13,C.muted)
 bind(UIS.InputBegan,function(i)
  if i.UserInputType~=Enum.UserInputType.Keyboard or UIS:GetFocusedTextBox() then return end
  if rebinding then if i.KeyCode~=Enum.KeyCode.Escape and i.KeyCode~=Enum.KeyCode.Unknown then key=i.KeyCode end;rebinding=false;keyBtn.Text="Menu key: "..key.Name;return end

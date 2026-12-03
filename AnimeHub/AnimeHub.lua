@@ -1,5 +1,5 @@
--- AnimeHub V2 | reference and authorized practice clue watcher.
--- Exact matching of user-labeled, visibly displayed image clues; no pixel AI or answer automation.
+-- AnimeHub V5 | reference and authorized practice clue watcher.
+-- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
 local Players=game:GetService("Players")
@@ -40,7 +40,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V4",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V5",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -110,6 +110,8 @@ local p=pages.Lookup
 text(p,"Search anime titles, aliases or character names.",0,0,446,26,13,C.muted)
 local query=field(p,"e.g. Dragonite, Gojo, JJK",0,31,446,34)
 local out,scroll=results(p,76,272)
+local catalogLookup=function() return {} end
+local catalogState="Catalog loading"
 local function search()
  local qs={}
  for s in query.Text:gmatch("[^,;]+") do if norm(s)~="" then qs[#qs+1]=trim(s) end end
@@ -132,7 +134,11 @@ local function search()
   end
   lines[#lines+1]=a.evidence;lines[#lines+1]=""
  end
- if #hits==0 then lines[#lines+1]="No known match. Try another clue or a shorter name." end
+ if #qs==1 then
+  local more=catalogLookup(qs[1]);if #more>0 then lines[#lines+1]="OPEN CATALOG TITLE MATCHES";for _,name in ipairs(more) do lines[#lines+1]=name end end
+  if #hits==0 and #more==0 then lines[#lines+1]="No known match. Try another clue or a shorter name." end
+ elseif #hits==0 then lines[#lines+1]="No known match. Try another clue or a shorter name." end
+ lines[#lines+1]="\n"..catalogState
  out.Text=table.concat(lines,"\n");scroll.CanvasPosition=Vector2.zero
 end
 bind(query:GetPropertyChangedSignal("Text"),search)
@@ -299,6 +305,48 @@ local function match(h,hc,n)
  if #nc>=8 and hc:find(nc,1,true) then return 8 end
  return 0
 end
+local catalogNames={}
+local catalogPrefix={}
+local catalogCount=0
+local function catalogAdd(name,title)
+ local n=words(name)
+ if #n<3 or generic[n] or n:match("^%d+$") then return end
+ local list=catalogNames[n]
+ if not list then list={};catalogNames[n]=list end
+ for _,v in ipairs(list) do if v==title then return end end
+ if #list<8 then list[#list+1]=title end
+ if #n>=3 then
+  local p=n:sub(1,3);local bucket=catalogPrefix[p]
+  if not bucket then bucket={};catalogPrefix[p]=bucket end
+  if #bucket<3000 then bucket[#bucket+1]={n,title} end
+ end
+end
+catalogLookup=function(q)
+ local n=words(q);local result,seen={},{}
+ if #n<3 then return result end
+ local function add(title) if not seen[title] and #result<20 then result[#result+1]=title;seen[title]=true end end
+ for _,t in ipairs(catalogNames[n] or {}) do add(t) end
+ if #result<20 then for _,item in ipairs(catalogPrefix[n:sub(1,3)] or {}) do if item[1]:sub(1,#n)==n then add(item[2]) end;if #result>=20 then break end end end
+ return result
+end
+local function catalogInfer(h)
+ local t=tokens(h);local best=0;local matches,seen={},{}
+ for i=1,math.min(#t,32) do
+  local phrase=""
+  for j=i,math.min(#t,i+13,32) do
+   phrase=phrase..(j==i and "" or " ")..t[j]
+   if (#phrase>=8 and (j>i or #phrase>=10) or phrase==h and #phrase>=5) and not generic[phrase] then
+    local names=catalogNames[phrase]
+    if names and #names<=3 then
+     local value=(j-i+1)*3+math.min(#phrase,30)/10+(phrase==h and 5 or 0)
+     if value>best then matches={};seen={};best=value end
+     if value==best then for _,title in ipairs(names) do if not seen[title] then matches[#matches+1]={anime=title,score=math.min(14,math.floor(value)),source="Open catalog title"};seen[title]=true end end end
+    end
+   end
+  end
+ end
+ return matches
+end
 local function infer(raw)
  local h=words(raw);local hc=compact(raw)
  if h=="" then return {} end
@@ -331,9 +379,33 @@ local function infer(raw)
    foundMatches[#foundMatches+1]={anime=e.title,character=character,score=points,source="Public asset name"}
   end
  end
+ if #foundMatches==0 then foundMatches=catalogInfer(h) end
  table.sort(foundMatches,function(x,y) if x.score~=y.score then return x.score>y.score end;return x.anime<y.anime end)
  return foundMatches
 end
+-- External data is fetched once asynchronously; bundled lookup works without it.
+-- Source: cedya77 and manami-project Anime Offline Database, ODbL 1.0 / DbCL 1.0.
+local catalogURL="https://github.com/cedya77/anime-offline-database/releases/download/latest/anime-offline-database-minified.json"
+task.spawn(function()
+ local ok,data=pcall(function()
+  local raw=game:HttpGet(catalogURL)
+  assert(#raw<100000000,"Catalog response too large")
+  return Http:JSONDecode(raw)
+ end)
+ if not ok or type(data)~="table" or type(data.data)~="table" then catalogState="Open catalog unavailable | bundled database active";if alive then search() end;return end
+ for i,a in ipairs(data.data) do
+  if not alive then return end
+  if type(a)=="table" and type(a.title)=="string" and #a.title>0 and #a.title<500 then
+   catalogCount+=1;catalogAdd(a.title,a.title)
+   if type(a.synonyms)=="table" then for _,alias in ipairs(a.synonyms) do if type(alias)=="string" and #alias<500 then catalogAdd(alias,a.title) end end end
+  end
+  if i%350==0 then task.wait() end
+ end
+ catalogState=tostring(catalogCount).." open catalog entries loaded | ODbL 1.0"
+ -- Re-run failed name matches now that the additional titles are indexed.
+ for _,e in pairs(cache) do if e.ok then e.matches=infer(e.name) end end
+ if alive then search() end
+end)
 local function queueAsset(n)
  if not n or queued[n] or pending[n] then return end
  local entry=cache[n]
@@ -361,6 +433,102 @@ local function metadataWorker()
 end
 task.spawn(metadataWorker)
 task.spawn(metadataWorker)
+-- Small reference bank from the user's two gameplay screenshots, crop-only
+-- spatial color signatures; not a trained character classifier.
+local AssetService=game:GetService("AssetService")
+local refs={
+ {anime="Naruto Shippuden",rgb="79a667667667667667667789667667667667667667667667667667666766866766667667667666866866b87a76667667556556755a76b77866555455344766eb9eb9eb9eb9334334789666b98da9da9987233456dddcccaaaa88a88677245355"},
+ {anime="Naruto Shippuden",rgb="543654654654654654463242aabbbcccccccbbcaab242232aaabaacbabaabaaa99232232a88db9db9dbadb9987232353766db9da9db9ca9332222233888a87ca8ca8865666aaa222dcbca9b98b97a87ccc888233dddcbaca9ba9dccddd666bbb"},
+ {anime="Naruto Shippuden",character="Hashirama Senju",rgb="48c8ad9bd58c58c579888aaa7ad58c58c58c46899bbaaa999bd69d58c58c58c68bb87c9868a679468456345445c97c97233344456457645544865c97222223333222533633522322233222333555645533433223343433533534433434434"},
+ {anime="Naruto Shippuden",character="Naruto Uzumaki",rgb="cb5984a95a95a84dc5dc5cb5765bbca9a99aa98764984a84655877877888766655765876975a87da9da9a87a75c86889dbaebaebaebaebaebab9978aca9ebada9da9ebab9879979a544c98da9da9b8843389a89a112212433333112112544777"},
+ {anime="Pokémon",rgb="877a76765654655644877766433865a87b99ba9cbaba9977755976b98cbaa99cbacba977766866a87ca9cbacbaba9866766765876b98ba9ba9977745a98aa9b99ba9987877668668cbaba9bbbcbbcbaaaa668556baabbbccbcccbbbbbbaaa679"},
+ {anime="Pokémon",character="Dragonite",rgb="69d58d58d79da99cb9dcbcbd89d89d9aebbeb9a955d96cbadb9ca9badbadbadd98ca8caaeb8eb6da7db7ecbedbedaeb7ebccbbbbaedbeeceecec9da6dbbedbecbdcbedbedbec9ea6ca8ca9ca9ca9ca9c96c85b97ba8ba8ba8ba8b85b85"},
+}
+for _,ref in ipairs(refs) do
+ ref.values={}
+ for c in ref.rgb:gmatch(".") do ref.values[#ref.values+1]=tonumber(c,16) end
+ assert(#ref.values==192,"Invalid reference signature")
+end
+local visualCache,visualPending,visualQueue,visualQueued={},{},{},{}
+local function visualMatch(f)
+ local img
+ local ok,answer=pcall(function()
+  -- Roblox enforces asset ownership/sharing and editable-image permissions.
+  img=AssetService:CreateEditableImageAsync(Content.fromUri("rbxassetid://"..f.assetId))
+  if not img then return {state="Pixel API unavailable"} end
+  local size=img.Size
+  local W,H=math.floor(size.X),math.floor(size.Y)
+  if W<16 or H<16 or W*H>1048576 then return {state="Unsupported image size"} end
+  local pixels=img:ReadPixelsBuffer(Vector2.zero,size)
+  local x0,y0,w,h=0,0,W,H
+  if f.size.X>0 and f.size.Y>0 then
+   x0=math.clamp(f.offset.X,0,W-1);y0=math.clamp(f.offset.Y,0,H-1)
+   w=math.min(f.size.X,W-x0);h=math.min(f.size.Y,H-y0)
+  end
+  if w<16 or h<16 then return {state="Unsupported image crop"} end
+  local bestByRef={}
+  local function compare(x,y,cw,ch,inset)
+   x+=cw*inset;y+=ch*inset;cw*=1-2*inset;ch*=1-2*inset
+   local v={}
+   for row=0,7 do for col=0,7 do
+    local red,green,blue,n=0,0,0,0
+    for sy=0,4 do for sx=0,4 do
+     local px=math.clamp(math.floor(x+cw*(col+(sx+.5)/5)/8),0,W-1)
+     local py=math.clamp(math.floor(y+ch*(row+(sy+.5)/5)/8),0,H-1)
+     local p=(py*W+px)*4
+     if buffer.readu8(pixels,p+3)>128 then
+      red+=buffer.readu8(pixels,p);green+=buffer.readu8(pixels,p+1);blue+=buffer.readu8(pixels,p+2);n+=1
+     end
+    end end
+    if n==0 then return end
+    v[#v+1]=red/n/17;v[#v+1]=green/n/17;v[#v+1]=blue/n/17
+   end end
+   for i,ref in ipairs(refs) do
+    local sum=0;for j=1,192 do sum+=math.abs(v[j]-ref.values[j]) end
+    local distance=sum/192
+    bestByRef[i]=math.min(bestByRef[i] or math.huge,distance)
+   end
+  end
+  compare(x0,y0,w,h,0.03);compare(x0,y0,w,h,0)
+  local target=f.aspect or 0.67
+  local cw,ch=w,h
+  if w/h>target then cw=h*target else ch=w/target end
+  compare(x0+(w-cw)/2,y0+(h-ch)/2,cw,ch,0.03)
+  compare(x0+(w-cw)/2,y0+(h-ch)/2,cw,ch,0)
+  local ranked={}
+  for i,d in pairs(bestByRef) do ranked[#ranked+1]={ref=refs[i],d=d} end
+  table.sort(ranked,function(a,b)return a.d<b.d end)
+  local first=ranked[1]
+  if not first then return {state="No readable pixels"} end
+  local other=math.huge
+  for _,a in ipairs(ranked) do if a.ref.anime~=first.ref.anime then other=math.min(other,a.d) end end
+  -- Conservative threshold. Similar colors are not proof of identity.
+  if first.d<=1.15 and other-first.d>=0.50 then
+   return {state="Reference image match",match={anime=first.ref.anime,character=first.ref.character,score=32,source="Screenshot reference"}}
+  end
+  return {state="No visual reference match"}
+ end)
+ if img then pcall(function()img:Destroy()end) end
+ return ok and answer or {state="Pixel access denied/unavailable"}
+end
+local function queueVisual(f)
+ if not f.assetId or visualCache[f.key] or visualPending[f.key] or visualQueued[f.key] or #visualQueue>=8 then return end
+ visualQueued[f.key]=true;visualQueue[#visualQueue+1]=f
+end
+task.spawn(function()
+ while alive do
+  local f=table.remove(visualQueue,1)
+  if f then
+   visualQueued[f.key]=nil
+   if activeAssets[f.assetId] then
+    visualPending[f.key]=true
+    visualCache[f.key]=visualMatch(f)
+    visualPending[f.key]=nil
+    task.wait(.3)
+   end
+  else task.wait(.2) end
+ end
+end)
 local result=text(auto,"Waiting for a visible practice question...",0,75,446,54,17,C.white)
 text(auto,"AUTO DETECTION / ALL FOUR CLUES",0,0,446,20,13,C.muted)
 local monitorBtn
@@ -382,6 +550,8 @@ local function candidates(f)
  local label=labels[f.key]
  if type(label)=="table" and label.anime then return {{anime=label.anime,character=label.character,score=35,source="Saved reference"}} end
  if type(memory[f.key])=="string" then return {{anime=memory[f.key],score=30,source="Saved reference"}} end
+ local v=visualCache[f.key]
+ if v and v.match then return {v.match} end
  local e=f.assetId and cache[f.assetId]
  return e and e.matches or {}
 end
@@ -399,7 +569,7 @@ local function update()
    if top then
     matched+=1
     local tied=list[2] and top.score==list[2].score
-    panel.caption.Text=(top.character or top.anime).."\n"..(tied and "Ambiguous" or (top.character and top.anime or "Name match"))
+    panel.caption.Text=(top.character or top.anime).."\n"..(tied and "Ambiguous" or (top.source=="Screenshot reference" and "Image match" or (top.character and top.anime or top.source)))
     panel.caption.TextColor3=tied and amber or green
     -- Multiple plausible candidates can corroborate each other across cards.
     for _,m in ipairs(list) do
@@ -409,9 +579,9 @@ local function update()
      end
     end
    elseif e and e.ok then
-    panel.caption.Text="Unidentified\n"..e.name:sub(1,58)
-   elseif e then panel.caption.Text="Metadata unavailable"
-   elseif f.assetId then panel.caption.Text="Checking name..."
+    local v=visualCache[f.key];panel.caption.Text="Unidentified\n"..e.name:sub(1,30).."\n"..(v and v.state or "Checking pixels")
+   elseif e then local v=visualCache[f.key];panel.caption.Text="Metadata unavailable\n"..(v and v.state or "Checking pixels")
+   elseif f.assetId then panel.caption.Text="Checking name/image..."
    else panel.caption.Text="Unknown image ID" end
   end
  end
@@ -428,11 +598,11 @@ local function update()
   result.TextColor3=ambiguous and amber or green
   result.Text=(ambiguous and "Possible: " or "Suggested: ")..first.anime..(ambiguous and (" / "..second.anime) or "")
   local alts={};for i=2,math.min(3,#ranked) do alts[#alts+1]=ranked[i].anime end
-  extra.Text=("Name matches: %d/%d | Supporting clues: %d"):format(matched,#found,first.clues)..(#alts>0 and ("\nAlso: "..table.concat(alts," / ")) or "\nMetadata-based estimate; verify manually.")
+  extra.Text=("Matched clues: %d/%d | Supporting clues: %d"):format(matched,#found,first.clues)..(#alts>0 and ("\nAlso: "..table.concat(alts," / ")) or "\nMetadata-based estimate; verify manually.")
  else
   result.TextColor3=amber
   result.Text="Unknown anime | "..#found.." visible clue(s)"
-  extra.Text="Generic or unavailable asset names cannot identify pixels. No visual model is installed."
+  extra.Text="No reliable match | "..catalogState.."\nOnly six visual references; pixel access must be permitted."
  end
 end
 monitorBtn=button(auto,"Pause watcher",0,30,216,32,function()
@@ -473,7 +643,7 @@ local function scan()
      local w,h=x2-x1,y2-y1;local x,y=(x1+x2)/2,(y1+y2)/2
      if x>=left and x<=right and y>=top and y<=bottom and w>=v.X*.065 and w<=v.X*.27 and h>=v.Y*.18 and h<=v.Y*.67 and w/h>=.35 and w/h<=1.1 then
       local k,n=imageKey(o)
-      if k then nextFound[#nextFound+1]={key=k,assetId=n,image=o.Image,offset=o.ImageRectOffset,size=o.ImageRectSize,x=x,y=y,area=w*h} end
+      if k then nextFound[#nextFound+1]={key=k,assetId=n,image=o.Image,offset=o.ImageRectOffset,size=o.ImageRectSize,x=x,y=y,area=w*h,aspect=w/h} end
      end
     end
    end
@@ -498,7 +668,7 @@ local function scan()
   -- Discard queued lookups from the previous question, but keep completed cache entries.
   local keep={};for _,n in ipairs(queue) do if activeAssets[n] then keep[#keep+1]=n else queued[n]=nil end end;queue=keep
  end
- for _,f in ipairs(unique) do queueAsset(f.assetId) end
+ for _,f in ipairs(unique) do queueAsset(f.assetId);queueVisual(f) end
  found=unique
  update()
  if not answer then status.Text="AUTO | waiting for the anime answer box"
@@ -547,11 +717,12 @@ button(pr,"New question",301,150,145,32,advance)
 local settings=pages.Settings
 local characterCount=0;local castCount=0
 for _,a in ipairs(db) do characterCount+=#a.characters;if #a.characters>0 then castCount+=1 end end
-text(settings,#db.." candidate titles\n"..characterCount.." character-name entries across "..castCount.." titles\nNot the verified Roblox question list.",0,0,446,75,14)
+local catalogLabel=text(settings,#db.." bundled titles | "..characterCount.." character names\n"..catalogState.."\nNot the verified Roblox question list.",0,0,446,75,14)
+task.spawn(function() while alive do catalogLabel.Text=#db.." bundled titles | "..characterCount.." character-name entries\n"..catalogState.."\nNot the verified Roblox question list.";task.wait(1) end end)
 local keyBtn
 keyBtn=button(settings,"Menu key: RightShift",0,84,446,33,function() rebinding=true;keyBtn.Text="Press a key (Esc cancels)" end)
 button(settings,"Restore default shortcut",0,126,446,33,function() key=Enum.KeyCode.RightShift;rebinding=false;keyBtn.Text="Menu key: "..key.Name end)
-text(settings,"Lookup: enter multiple clues separated by commas.\nClues: exact matches only, manually supplied IDs.\nPractice: independent character-name quiz.\nAuto: all four clues, name and alias matching. No pixel recognition or answer submission.",0,171,446,147,13,C.muted)
+text(settings,"Lookup: enter multiple clues separated by commas.\nClues: exact matches only, manually supplied IDs.\nPractice: independent character-name quiz.\nAuto: four clues; title metadata and six reference signatures. Pixel access is permission-checked. No answer submission.\nCatalog: cedya77 / manami-project (ODbL 1.0).",0,171,446,147,13,C.muted)
 bind(UIS.InputBegan,function(i)
  if i.UserInputType~=Enum.UserInputType.Keyboard or UIS:GetFocusedTextBox() then return end
  if rebinding then if i.KeyCode~=Enum.KeyCode.Escape and i.KeyCode~=Enum.KeyCode.Unknown then key=i.KeyCode end;rebinding=false;keyBtn.Text="Menu key: "..key.Name;return end

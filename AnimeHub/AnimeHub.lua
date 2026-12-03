@@ -1,4 +1,4 @@
--- AnimeHub V10 | Cloudflare vision | reference and authorized practice clue watcher.
+-- AnimeHub V11 | Cloudflare vision | reference and authorized practice clue watcher.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -40,7 +40,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V10",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V11",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -490,7 +490,7 @@ local function relayRequest(path,method,data)
 end
 local alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 local function encodeRGB(pixels,W,H,x0,y0,w,h)
- local scaleFactor=math.min(1,256/math.max(w,h))
+ local scaleFactor=math.min(1,384/math.max(w,h))
  local outW=math.max(16,math.floor(w*scaleFactor))
  local outH=math.max(16,math.floor(h*scaleFactor))
  local rows={}
@@ -523,7 +523,7 @@ local function onlineIdentify(f,pixels,W,H,x,y,w,h)
  local payload=encodeRGB(pixels,W,H,x,y,w,h)
  if not alive or not relay.enabled or generation~=relay.generation or not activeAssets[f.assetId] then return {state="AI request cancelled"} end
  relay.used+=1
- stage(f,"Waiting for Cloudflare")
+ stage(f,"Waiting for vision AI")
  local started=os.clock()
  local data,err=relayRequest("/identify","POST",payload)
  local elapsed=os.clock()-started
@@ -536,15 +536,38 @@ local function onlineIdentify(f,pixels,W,H,x,y,w,h)
  local timing=string.format("%.1fs",elapsed)
  local aiMs=type(data.metrics)=="table" and tonumber(data.metrics.aiMs)
  if aiMs then timing=timing.." / AI "..string.format("%.1fs",aiMs/1000) end
- relay.state="Last AI: "..timing.." | "..tostring(data.certainty)
- local anime=type(data.anime)=="string" and data.anime or ""
- local character=type(data.character)=="string" and data.character or ""
+ local provider=data.provider=="gemini" and "Gemini" or data.provider=="gemini+cloudflare" and "Gemini + CF" or "Cloudflare"
+ relay.state=provider..": "..timing.." | "..tostring(data.certainty)
+ local anime=type(data.anime)=="string" and trim(data.anime) or ""
+ local character=type(data.character)=="string" and trim(data.character) or ""
+ -- Normalize known title variants; detect clear name/series contradictions.
+ -- A missing entry is not proof the AI is wrong, because the catalog is incomplete.
+ local named=words(character)
+ local titleWords=words(anime)
+ local knownTitles,seenTitles={},{}
+ local canonical=nil
+ for _,entry in ipairs(entries) do
+  for _,alias in ipairs(entry.titles) do if alias==titleWords then canonical=entry.title;break end end
+  if named~="" then
+   for _,ce in ipairs(entry.characters) do
+    for _,variant in ipairs(ce.variants) do
+     if variant==named and not seenTitles[entry.title] then
+      seenTitles[entry.title]=true;knownTitles[#knownTitles+1]=entry.title
+     end
+    end
+   end
+  end
+ end
+ if canonical then anime=canonical end
+ if #knownTitles==1 and canonical and knownTitles[1]~=canonical then
+  return {state="AI name/title conflict",diagnostic=character.." / "..anime}
+ end
  if anime=="" or (data.certainty~="high" and data.certainty~="medium") then
   return {state="AI uncertain ("..timing..")",diagnostic=tostring(data.reason or ""):sub(1,100)}
  end
  return {state="AI vision | "..data.certainty.." certainty",match={
   anime=anime,character=character~="" and character or nil,
-  score=data.certainty=="high" and 45 or 38,source="AI vision",certainty=data.certainty,reason=data.reason,timing=timing}}
+  score=data.certainty=="high" and 45 or 38,source="AI vision",provider=provider,certainty=data.certainty,reason=data.reason,timing=timing}}
 end
 local function visualMatch(f)
  local img
@@ -695,7 +718,7 @@ local function update()
    if top then
     matched+=1
     local tied=list[2] and top.score==list[2].score
-    panel.caption.Text=(top.character or top.anime).."\n"..(tied and "Ambiguous" or (top.character and top.anime or top.source))..(top.certainty and ("\nAI: "..top.certainty..(top.timing and (" "..top.timing:match("^[^ ]+")) or "")) or "")
+    panel.caption.Text=(top.character or top.anime).."\n"..(tied and "Ambiguous" or (top.character and top.anime or top.source))..(top.certainty and ("\n"..(top.provider or "AI")..": "..top.certainty..(top.timing and (" "..top.timing:match("^[^ ]+")) or "")) or "")
     panel.caption.TextColor3=tied and amber or green
     -- Multiple plausible candidates can corroborate each other across cards.
     for _,m in ipairs(list) do
@@ -865,16 +888,16 @@ connectBtn=button(settings,"Connect AI vision",0,240,216,29,function()
   local data,err=relayRequest("/health","GET")
   if not alive or generation~=relay.generation then return end
   if not data or not data.ok then relay.state="Connection failed: "..tostring(err or "invalid response");relay.token="";return end
-  if data.provider~="cloudflare" or data.version~=10 then relay.state="Deploy V10 Cloudflare-only Worker first";relay.token="";return end
+  if data.provider~="dual" or data.version~=11 then relay.state="Deploy V11 dual-provider Worker first";relay.token="";return end
   relay.enabled=true
-  relay.state="Cloudflare AI connected"
+  relay.state=data.gemini and "Gemini connected | Cloudflare backup" or "Gemini key missing | Cloudflare only"
   table.clear(visualCache);signature=""
  end)
 end)
 button(settings,"Disconnect AI",230,240,216,29,function()
  relay.enabled=false;relay.generation+=1;relay.token="";relay.state="AI disconnected";table.clear(visualCache);signature=""
 end)
-task.spawn(function() while alive do relayLabel.Text=relay.state.."\nOnly readable clue pixels are sent. Session limit: "..relay.used.."/"..relay.limit.." vision requests (Cloudflare Free plan required).";task.wait(.5) end end)
+task.spawn(function() while alive do relayLabel.Text=relay.state.."\nOnly readable clue pixels are sent. Session limit: "..relay.used.."/"..relay.limit.." vision requests (both accounts must stay free).";task.wait(.5) end end)
 bind(UIS.InputBegan,function(i)
  if i.UserInputType~=Enum.UserInputType.Keyboard or UIS:GetFocusedTextBox() then return end
  if rebinding then if i.KeyCode~=Enum.KeyCode.Escape and i.KeyCode~=Enum.KeyCode.Unknown then key=i.KeyCode end;rebinding=false;keyBtn.Text="Menu key: "..key.Name;return end

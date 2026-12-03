@@ -648,7 +648,7 @@ local function materialize(v)
  end
 end
 local function stage(f,msg) local p=visualProgress[f.key];if p then p.message=msg end end
--- Private session configuration. No credentials are written to GitHub or disk.
+-- Private session configuration. Optional local credential storage is handled in Settings, never GitHub.
 local relay={url="",token="",enabled=false,generation=0,used=0,limit=100,state="AI relay not configured"}
 local function relayRequest(path,method,data)
  local options={Url=relay.url..path,Method=method,Headers={Authorization="Bearer "..relay.token,["Content-Type"]="application/json"}}
@@ -1258,7 +1258,13 @@ connection.rememberBtn=button(settings,"Remember: OFF",0,166,216,29,function()
  if connection.busy then return end
  if connection.remember then
   connection.forget();relayToken.PlaceholderText="Private ANIMEHUB_TOKEN"
- else connection.remember=true;connection.note="Token saved unencrypted after successful connection." end
+ else
+  connection.remember=true
+  if relay.enabled and connection.valid(relay.url,relay.token) then
+   connection.save(relay.url,relay.token)
+   relayToken.PlaceholderText=connection.saved and "Saved token (not displayed)" or "Private ANIMEHUB_TOKEN"
+  else connection.note="Token saved unencrypted after successful connection." end
+ end
 end)
 button(settings,"Forget Credentials",230,166,216,29,function()
  connection.disconnect();connection.forget()

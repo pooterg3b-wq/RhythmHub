@@ -1,4 +1,4 @@
--- AnimeHub V15.3 EXPERIMENTAL | local post-question learning for authorized solo practice.
+-- AnimeHub V16 EXPERIMENTAL | local post-question learning for authorized solo practice.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -126,7 +126,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V15.3",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V16",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -155,7 +155,9 @@ local function fit()
  if cam then scale.Scale=math.max(.25,math.min(1,(cam.ViewportSize.X-20)/470,(cam.ViewportSize.Y-45)/490)) end
 end
 fit();if cam then bind(cam:GetPropertyChangedSignal("ViewportSize"),function() fit();local p=frame.AbsolutePosition-gui.AbsolutePosition;clamp(p.X,p.Y) end) end
-local key=Enum.KeyCode.RightShift;local rebinding=false
+local shortcuts={defaults={menu="RightShift",identify="F6",copy="F7",paste="F8"},keys={},buttons={},labels={menu="Menu",identify="Identify",copy="Copy",paste="Paste"},buffer="",candidate=nil}
+for n,k in pairs(shortcuts.defaults) do shortcuts.keys[n]=Enum.KeyCode[k] end
+local rebinding=nil
 local tabs,pages={},{}
 local function show(n)
  for k,p in pairs(pages) do p.Visible=k==n;tabs[k].BackgroundColor3=k==n and C.red or C.panel end
@@ -1113,7 +1115,7 @@ autoMode.button=button(auto,"Auto: OFF",162,0,134,24,function()
  if autoMode.enabled then autoMode.stopReason="" end
  identifyNext=false
 end)
-button(auto,"Identify / F6",302,0,144,24,function()compareVisible(false)end)
+shortcuts.identifyButton=button(auto,"Identify / F6",302,0,144,24,function()compareVisible(false)end)
 local monitorBtn
 local panels={}
 for i=1,4 do
@@ -1161,6 +1163,7 @@ local function progressText(f)
  return v and v.state or "Click Identify cards"
 end
 local function update()
+ shortcuts.candidate=nil
  local votes={}
  local matched,english,localHits,traceHits=0,0,0,0
  for i=1,4 do
@@ -1209,6 +1212,7 @@ local function update()
   local first,second=ranked[1],ranked[2]
   local conflict=second and first.confirmed==second.confirmed and first.clues==second.clues
   local supported=not conflict and (first.confirmed>0 or (first.clues>=2 and (first.pairs>=1 or first.learned>=2)))
+  if not conflict then shortcuts.candidate={title=first.anime,signature=signature} end
   result.TextColor3=supported and green or amber
   result.Text=(supported and "Supported: " or "Unverified: ")..first.anime..(conflict and (" / "..second.anime) or "")
   local alts={};for i=2,math.min(3,#ranked) do alts[#alts+1]=ranked[i].anime end
@@ -1668,9 +1672,19 @@ local characterCount=0;local castCount=0
 for _,a in ipairs(db) do characterCount+=#a.characters;if #a.characters>0 then castCount+=1 end end
 local catalogLabel=text(settings,#db.." bundled titles | "..characterCount.." character names\n"..catalogState.."\nNot the verified Roblox question list.",0,0,446,48,12)
 task.spawn(function() while alive do catalogLabel.Text=#db.." bundled titles | "..characterCount.." character-name entries\n"..catalogState.."\nNot the verified Roblox question list.";task.wait(1) end end)
-local keyBtn
-keyBtn=button(settings,"Menu key: RightShift",0,54,216,29,function() rebinding=true;keyBtn.Text="Press a key (Esc cancels)" end)
-button(settings,"Restore default shortcut",230,54,216,29,function() key=Enum.KeyCode.RightShift;rebinding=false;keyBtn.Text="Menu key: "..key.Name end)
+function shortcuts.refresh()
+ for n,b in pairs(shortcuts.buttons) do b.Text=rebinding==n and "Press key (Esc cancels)" or (shortcuts.labels[n]..": "..shortcuts.keys[n].Name) end
+ shortcuts.identifyButton.Text="Identify / "..shortcuts.keys.identify.Name
+end
+for i,n in ipairs({"menu","identify","copy","paste"}) do
+ local action=n
+ shortcuts.buttons[action]=button(settings,"",((i-1)%2)*230,48+math.floor((i-1)/2)*30,216,27,function() rebinding=action;shortcuts.refresh() end)
+end
+button(settings,"Reset all shortcuts",0,108,216,27,function()
+ for n,k in pairs(shortcuts.defaults) do shortcuts.keys[n]=Enum.KeyCode[k] end
+ rebinding=nil;shortcuts.refresh();status.Text="Shortcuts reset";if storage.savePreferences then storage.savePreferences() end
+end)
+shortcuts.refresh()
 -- Credentials are opt-in local plaintext storage; never embedded in source or published.
 local connection={file="AnimeHub_Connection_V146.json",remember=false,saved=nil,busy=false,
  supported=type(readfile)=="function" and type(writefile)=="function",note=""}
@@ -1729,9 +1743,9 @@ function connection.forget()
  return false
 end
 connection.load()
-local relayURL=field(settings,"HTTPS vision relay URL",0,90,446,32)
-local relayToken=field(settings,"Private ANIMEHUB_TOKEN",0,128,446,32)
-local relayLabel=text(settings,relay.state,0,268,446,80,11,C.muted)
+local relayURL=field(settings,"HTTPS vision relay URL",0,138,446,27)
+local relayToken=field(settings,"Private ANIMEHUB_TOKEN",0,168,446,27)
+local relayLabel=text(settings,relay.state,0,292,446,56,11,C.muted)
 if connection.saved then relayURL.Text=connection.saved.url;relayToken.PlaceholderText="Saved token (not displayed)" end
 function connection.disconnect()
  relay.enabled=false;relay.generation+=1;relay.token="";relay.url="";connection.busy=false
@@ -1781,7 +1795,7 @@ function connection.connect(url,token,saveRequested)
   end
  end)
 end
-connection.rememberBtn=button(settings,"Remember: OFF",0,166,216,29,function()
+connection.rememberBtn=button(settings,"Remember: OFF",0,198,216,27,function()
  if not connection.supported then connection.note="Local storage unavailable; manual connection only.";return end
  if connection.busy then return end
  if connection.remember then
@@ -1794,18 +1808,18 @@ connection.rememberBtn=button(settings,"Remember: OFF",0,166,216,29,function()
   else connection.note="Token saved unencrypted after successful connection." end
  end
 end)
-button(settings,"Forget Credentials",230,166,216,29,function()
+button(settings,"Forget Credentials",230,198,216,27,function()
  connection.disconnect();connection.forget()
  relayURL.Text="";relayToken.Text="";relayToken.PlaceholderText="Private ANIMEHUB_TOKEN"
 end)
-connection.connectBtn=button(settings,"Connect AnimeTrace",0,204,216,29,function()
+connection.connectBtn=button(settings,"Connect AnimeTrace",0,228,216,27,function()
  local url=trim(relayURL.Text):gsub("/+$","")
  local token=trim(relayToken.Text)
  if token=="" and connection.saved and url==connection.saved.url then token=connection.saved.token end
  connection.connect(url,token,connection.remember)
 end)
-button(settings,"Disconnect AI",230,204,216,29,function()connection.disconnect()end)
-text(settings,"Remember stores your token unencrypted on this PC only.",0,238,446,25,11,C.muted)
+button(settings,"Disconnect AI",230,228,216,27,function()connection.disconnect()end)
+text(settings,"Remember stores your token unencrypted on this PC only.",0,258,446,25,11,C.muted)
 task.spawn(function()
  while alive do
   connection.rememberBtn.Text=connection.supported and (connection.remember and "Remember: ON" or "Remember: OFF") or "Remember unavailable"
@@ -1814,11 +1828,36 @@ task.spawn(function()
   task.wait(pages.Settings.Visible and .5 or 1.5)
  end
 end)
-bind(UIS.InputBegan,function(i)
- if i.UserInputType~=Enum.UserInputType.Keyboard or UIS:GetFocusedTextBox() then return end
- if rebinding then if i.KeyCode~=Enum.KeyCode.Escape and i.KeyCode~=Enum.KeyCode.Unknown then key=i.KeyCode end;rebinding=false;keyBtn.Text="Menu key: "..key.Name;return end
- if i.KeyCode==key then open(not frame.Visible)
- elseif i.KeyCode==Enum.KeyCode.F6 then compareVisible(false) end
+bind(UIS.InputBegan,function(i,processed)
+ if i.UserInputType~=Enum.UserInputType.Keyboard then return end
+ local k=i.KeyCode
+ if rebinding then
+  if k~=Enum.KeyCode.Escape and k~=Enum.KeyCode.Unknown then
+   for n,assigned in pairs(shortcuts.keys) do
+    if n~=rebinding and assigned==k then status.Text="Key already assigned to "..shortcuts.labels[n];return end
+   end
+   shortcuts.keys[rebinding]=k
+  end
+  rebinding=nil;shortcuts.refresh()
+  if storage.savePreferences then storage.savePreferences() end
+  return
+ end
+ if processed or UIS:GetFocusedTextBox() then return end
+ if k==shortcuts.keys.menu then open(not frame.Visible)
+ elseif k==shortcuts.keys.identify then compareVisible(false)
+ elseif k==shortcuts.keys.copy then
+  local c=shortcuts.candidate
+  if not c or c.signature~=signature or not watching then status.Text="No current unambiguous title";return end
+  shortcuts.buffer=c.title
+  if type(setclipboard)=="function" then
+   local ok=pcall(setclipboard,c.title)
+   status.Text=ok and "Copied: "..c.title or "Clipboard unavailable; practice buffer saved"
+  else status.Text="Practice buffer saved: "..c.title end
+ elseif k==shortcuts.keys.paste then
+  if shortcuts.buffer=="" then status.Text="Copy a title first";return end
+  show("Practice");open(true);guess.Text=shortcuts.buffer
+  status.Text="Pasted into AnimeHub practice; check manually"
+ end
 end)
 -- Only benign UI preferences are persisted. Replay arming and AI permission are never restored.
 storage.settingsFile="AnimeHub_Settings_V153.json"
@@ -1829,14 +1868,27 @@ function storage.preferences()
  local selected="Auto"
  for n,p in pairs(pages) do if p.Visible then selected=n;break end end
  local p=frame.AbsolutePosition-gui.AbsolutePosition
- return Http:JSONEncode({version=1,key=key.Name,learning=learningMode.enabled,watching=watching,visible=frame.Visible,tab=selected,x=p.X,y=p.Y})
+ local keys={};for n,k in pairs(shortcuts.keys) do keys[n]=k.Name end
+ return Http:JSONEncode({version=1,key=keys.menu,shortcuts=keys,learning=learningMode.enabled,watching=watching,visible=frame.Visible,tab=selected,x=p.X,y=p.Y})
+end
+function storage.savePreferences()
+ pcall(function() storage.write(storage.settingsFile,storage.preferences(),storage.settings) end)
 end
 function storage.restorePreferences()
  local raw=storage.load(storage.settingsFile,storage.settings)
  if not raw then return end
  local d=Http:JSONDecode(raw)
- local ok,k=pcall(function()return Enum.KeyCode[d.key]end)
- if ok and k and k~=Enum.KeyCode.Unknown and k~=Enum.KeyCode.Escape then key=k;keyBtn.Text="Menu key: "..key.Name end
+ local used={}
+ for _,n in ipairs({"menu","identify","copy","paste"}) do
+  local name=type(d.shortcuts)=="table" and d.shortcuts[n] or (n=="menu" and d.key or shortcuts.defaults[n])
+  local ok,k=pcall(function()return Enum.KeyCode[name]end)
+  if not ok or not k or k==Enum.KeyCode.Unknown or k==Enum.KeyCode.Escape or used[k] then k=Enum.KeyCode[shortcuts.defaults[n]] end
+  if used[k] then
+   for _,fallback in ipairs({"F6","F7","F8","RightShift","F9","F10"}) do if not used[Enum.KeyCode[fallback]] then k=Enum.KeyCode[fallback];break end end
+  end
+  shortcuts.keys[n]=k;used[k]=true
+ end
+ shortcuts.refresh()
  watching=d.watching;monitorBtn.Text=watching and "Pause watcher" or "Resume watcher"
  learningMode.enabled=d.learning and learningMode.canWrite
  if pages[d.tab] then show(d.tab) end

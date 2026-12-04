@@ -1,4 +1,4 @@
--- AnimeHub V16 EXPERIMENTAL | local post-question learning for authorized solo practice.
+-- AnimeHub V16.1 EXPERIMENTAL | local post-question learning for authorized solo practice.
 -- Public title catalog and permission-checked reference-image matching; no answer automation.
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -126,7 +126,7 @@ end
 local function field(p,placeholder,x,y,w,h)
  local b=new("TextBox",p,{Text="",PlaceholderText=placeholder,PlaceholderColor3=C.muted,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=C.panel,TextColor3=C.white,Font=Enum.Font.Code,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0});stroke(b);new("UIPadding",b,{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)});return b
 end
-local title=text(frame,"ANIMEHUB  /  V16",12,4,355,31,19);title.Active=true
+local title=text(frame,"ANIMEHUB  /  V16.1",12,4,355,31,19);title.Active=true
 local subtitle=text(frame,"REFERENCE & PRACTICE  //  NO EXTRA DOWNLOADS",12,35,446,20,11,C.muted)
 local status=text(frame,"Ready",12,454,446,28,12,C.muted)
 local restore=button(gui,"ANIMEHUB / OPEN",12,12,165,29,function() frame.Visible=true end);restore.Visible=false
@@ -1495,6 +1495,7 @@ learningMode.replayLabel=text(pages.Learning,learningMode.replay.state,0,316,446
 learningMode.render()
 
 local function scan()
+ learningMode.perf.lastScan=os.clock()
  local v=viewport()
  local all=learningMode.perfObjects()
  local perf=learningMode.perf
@@ -1632,7 +1633,8 @@ task.spawn(function()
  while alive do
   if watching then
    local ok,err=pcall(scan)
-   if not ok then learningMode.perf.dirty=true;status.Text="Watcher: "..tostring(err):sub(1,105);if learningMode.enabled then learningMode.diagnostic("Watcher error: "..tostring(err):sub(1,100),true) end end
+   if ok then learningMode.perf.lastSuccess=os.clock();learningMode.perf.lastError=nil end
+   if not ok then learningMode.perf.lastError=tostring(err);learningMode.perf.dirty=true;status.Text="Watcher: "..tostring(err):sub(1,105);if learningMode.enabled then learningMode.diagnostic("Watcher error: "..tostring(err):sub(1,100),true) end end
   end
   task.wait(watching and learningMode.perf.active and .40 or .75)
  end
@@ -1685,6 +1687,13 @@ button(settings,"Reset all shortcuts",0,108,216,27,function()
  rebinding=nil;shortcuts.refresh();status.Text="Shortcuts reset";if storage.savePreferences then storage.savePreferences() end
 end)
 shortcuts.refresh()
+button(settings,"Refresh watcher",230,108,216,27,function()
+ local p=learningMode.perf
+ p.dirty=true;p.refreshAt=0;p.indexAt=0
+ p.lastError=nil
+ watching=true;monitorBtn.Text="Pause watcher"
+ status.Text="Watcher refresh requested; saved portraits unchanged"
+end)
 -- Credentials are opt-in local plaintext storage; never embedded in source or published.
 local connection={file="AnimeHub_Connection_V146.json",remember=false,saved=nil,busy=false,
  supported=type(readfile)=="function" and type(writefile)=="function",note=""}
@@ -1824,7 +1833,9 @@ task.spawn(function()
  while alive do
   connection.rememberBtn.Text=connection.supported and (connection.remember and "Remember: ON" or "Remember: OFF") or "Remember unavailable"
   connection.connectBtn.Text=connection.busy and "Connecting..." or (connection.remember and "Save & Connect" or "Connect AnimeTrace")
-  relayLabel.Text=relay.state.."\n"..connection.note.."\nPortrait queries: "..relay.used.."/"..relay.limit
+  local p=learningMode.perf
+  local diag=not watching and "Paused" or (p.lastError and ("Error: "..p.lastError:sub(1,65)) or (p.lastSuccess and ("Last scan %.1fs ago | %d clues"):format(os.clock()-p.lastSuccess,#found) or "Waiting for first scan"))
+  relayLabel.Text=relay.state.."\n"..connection.note.."\nPortrait queries: "..relay.used.."/"..relay.limit.."\nWatcher: "..diag
   task.wait(pages.Settings.Visible and .5 or 1.5)
  end
 end)
@@ -1842,7 +1853,10 @@ bind(UIS.InputBegan,function(i,processed)
   if storage.savePreferences then storage.savePreferences() end
   return
  end
- if processed or UIS:GetFocusedTextBox() then return end
+ local focused=UIS:GetFocusedTextBox()
+ if focused and not focused:IsDescendantOf(gui) then return end
+ if processed and k~=shortcuts.keys.copy and k~=shortcuts.keys.paste then return end
+ if focused and k~=shortcuts.keys.copy and k~=shortcuts.keys.paste then return end
  if k==shortcuts.keys.menu then open(not frame.Visible)
  elseif k==shortcuts.keys.identify then compareVisible(false)
  elseif k==shortcuts.keys.copy then

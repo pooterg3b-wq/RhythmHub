@@ -226,18 +226,19 @@ end
 -- ============================================================
 local function make_gui()
     mainGui = Instance.new("ScreenGui")
-    mainGui.Name = "By_sidrimxim11"
+    mainGui.Name = "AimHub"
     mainGui.ResetOnSpawn = false
     mainGui.IgnoreGuiInset = true
     mainGui.Parent = game:GetService("CoreGui")
 
     mainFrame = Instance.new("Frame")
-    mainFrame.Size = UDim2.new(0, 260, 0, 0)
-    mainFrame.Position = UDim2.new(0, 20, 0, 100)
+    mainFrame.Size = UDim2.fromOffset(510, 340)
+    mainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+    mainFrame.Position = UDim2.fromScale(0.5, 0.5)
     mainFrame.BackgroundColor3 = Color3.fromRGB(15, 15, 18)
     mainFrame.BorderSizePixel = 0
     mainFrame.Active = true
-    mainFrame.Draggable = true
+    mainFrame.Draggable = false
     mainFrame.ClipsDescendants = true
     mainFrame.Parent = mainGui
 
@@ -259,50 +260,156 @@ local function make_gui()
     local hCorner = Instance.new("UICorner"); hCorner.CornerRadius = UDim.new(0, 12); hCorner.Parent = header
 
     titleLabel = Instance.new("TextLabel")
-    titleLabel.Size = UDim2.new(1, -60, 1, 0)
+    titleLabel.Size = UDim2.new(1, -120, 1, 0)
     titleLabel.Position = UDim2.new(0, 16, 0, 0)
     titleLabel.BackgroundTransparency = 1
-    titleLabel.Text = "By sidrimxim11"
+    titleLabel.Text = "AIM HUB"
     titleLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
     titleLabel.Font = Enum.Font.GothamBold
     titleLabel.TextSize = 22
     titleLabel.TextXAlignment = Enum.TextXAlignment.Left
     titleLabel.Parent = header
 
-    local titleGrad = Instance.new("UIGradient")
-    titleGrad.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 0, 0)),
-        ColorSequenceKeypoint.new(0.25, Color3.fromRGB(255, 255, 0)),
-        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(0, 255, 0)),
-        ColorSequenceKeypoint.new(0.75, Color3.fromRGB(0, 150, 255)),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 0, 255)),
-    })
-    titleGrad.Parent = titleLabel
+    local function round(obj, n)
+        local c = Instance.new("UICorner")
+        c.CornerRadius = UDim.new(0, n)
+        c.Parent = obj
+    end
 
-    local dot = Instance.new("Frame")
-    dot.Size = UDim2.new(0, 10, 0, 10)
-    dot.Position = UDim2.new(1, -24, 0.5, -5)
-    dot.BackgroundColor3 = Color3.fromRGB(80, 220, 120)
-    dot.BorderSizePixel = 0
-    dot.Parent = header
-    local dCorner = Instance.new("UICorner"); dCorner.CornerRadius = UDim.new(1, 0); dCorner.Parent = dot
-    local dGlow = Instance.new("UIStroke"); dGlow.Color = Color3.fromRGB(80, 220, 120); dGlow.Thickness = 2; dGlow.Transparency = 0.7; dGlow.Parent = dot
+    local function label(parent, value, size, position, bounds, color)
+        local l = Instance.new("TextLabel")
+        l.BackgroundTransparency = 1
+        l.Text = value
+        l.TextSize = size
+        l.Font = Enum.Font.Gotham
+        l.TextColor3 = color or Color3.fromRGB(220, 220, 225)
+        l.TextXAlignment = Enum.TextXAlignment.Left
+        l.Position = position
+        l.Size = bounds
+        l.Parent = parent
+        return l
+    end
 
-    local sep = Instance.new("Frame")
-    sep.Size = UDim2.new(1, -20, 0, 1)
-    sep.Position = UDim2.new(0, 10, 0, 50)
-    sep.BackgroundColor3 = Color3.fromRGB(50, 50, 60)
-    sep.BorderSizePixel = 0
-    sep.Parent = mainFrame
+    local function header_button(value, offset, callback)
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.fromOffset(32, 30)
+        btn.Position = UDim2.new(1, offset, 0, 10)
+        btn.BackgroundColor3 = Color3.fromRGB(33, 30, 34)
+        btn.TextColor3 = Color3.fromRGB(240, 240, 245)
+        btn.TextSize = 18
+        btn.Font = Enum.Font.GothamBold
+        btn.Text = value
+        btn.Parent = header
+        round(btn, 6)
+        add_conn(btn.Activated:Connect(callback))
+        return btn
+    end
 
-    local list = Instance.new("Frame")
-    list.Size = UDim2.new(1, 0, 0, 0)
-    list.Position = UDim2.new(0, 0, 0, 52)
-    list.BackgroundTransparency = 1
-    list.AutomaticSize = Enum.AutomaticSize.Y
-    list.Parent = mainFrame
-    local listLayout = Instance.new("UIListLayout"); listLayout.Padding = UDim.new(0, 6); listLayout.SortOrder = Enum.SortOrder.LayoutOrder; listLayout.Parent = list
-    local listPad = Instance.new("UIPadding"); listPad.PaddingTop = UDim.new(0, 6); listPad.PaddingBottom = UDim.new(0, 10); listPad.PaddingLeft = UDim.new(0, 10); listPad.PaddingRight = UDim.new(0, 10); listPad.Parent = list
+    local sidebar = Instance.new("Frame")
+    sidebar.Position = UDim2.fromOffset(0, 51)
+    sidebar.Size = UDim2.new(0, 145, 1, -51)
+    sidebar.BackgroundColor3 = Color3.fromRGB(17, 17, 20)
+    sidebar.BorderSizePixel = 0
+    sidebar.Parent = mainFrame
+    label(sidebar, "NAVIGATION", 10, UDim2.fromOffset(14, 8), UDim2.fromOffset(120, 20), Color3.fromRGB(150, 150, 160))
+
+    local panel = Instance.new("Frame")
+    panel.Position = UDim2.fromOffset(146, 51)
+    panel.Size = UDim2.new(1, -146, 1, -51)
+    panel.BackgroundTransparency = 1
+    panel.Parent = mainFrame
+    local pageTitle = label(panel, "Aim", 20, UDim2.fromOffset(14, 9), UDim2.new(1, -28, 0, 28))
+    pageTitle.Font = Enum.Font.GothamBold
+    local pages, tabs = {}, {}
+    local activePage = "Aim"
+    local function selectPage(name)
+        activePage = name
+        pageTitle.Text = name
+        for key, page in pairs(pages) do
+            page.Visible = key == name
+            tabs[key].BackgroundColor3 = key == name and Color3.fromRGB(76, 30, 35) or Color3.fromRGB(25, 25, 30)
+            tabs[key].TextColor3 = key == name and Color3.fromRGB(255, 125, 125) or Color3.fromRGB(210, 210, 220)
+        end
+    end
+
+    for i, name in ipairs({"Aim", "Macros", "Settings"}) do
+        local page = Instance.new("ScrollingFrame")
+        page.Name = name .. "Page"
+        page.Position = UDim2.fromOffset(4, 43)
+        page.Size = UDim2.new(1, -8, 1, -53)
+        page.BackgroundTransparency = 1
+        page.BorderSizePixel = 0
+        page.CanvasSize = UDim2.fromOffset(0, 0)
+        page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+        page.ScrollingDirection = Enum.ScrollingDirection.Y
+        page.ScrollBarThickness = 3
+        page.ScrollBarImageColor3 = Color3.fromRGB(210, 65, 75)
+        page.Parent = panel
+        local layout = Instance.new("UIListLayout")
+        layout.Padding = UDim.new(0, 8)
+        layout.SortOrder = Enum.SortOrder.LayoutOrder
+        layout.Parent = page
+        local pad = Instance.new("UIPadding")
+        pad.PaddingTop = UDim.new(0, 6)
+        pad.PaddingBottom = UDim.new(0, 12)
+        pad.PaddingLeft = UDim.new(0, 10)
+        pad.PaddingRight = UDim.new(0, 12)
+        pad.Parent = page
+        pages[name] = page
+
+        local tab = Instance.new("TextButton")
+        tab.Size = UDim2.new(1, -16, 0, 37)
+        tab.Position = UDim2.fromOffset(8, 34 + (i - 1) * 43)
+        tab.Text = name
+        tab.TextSize = 13
+        tab.Font = Enum.Font.GothamMedium
+        tab.AutoButtonColor = false
+        tab.Parent = sidebar
+        round(tab, 6)
+        tabs[name] = tab
+        add_conn(tab.Activated:Connect(function() selectPage(name) end))
+    end
+    label(sidebar, "RIGHT SHIFT", 10, UDim2.new(0, 14, 1, -35), UDim2.fromOffset(120, 18), Color3.fromRGB(150, 150, 160))
+    local accent = Instance.new("Frame")
+    accent.BackgroundColor3 = Color3.fromRGB(210, 55, 65)
+    accent.BorderSizePixel = 0
+    accent.Size = UDim2.new(1, 0, 0, 2)
+    accent.Position = UDim2.fromOffset(0, 49)
+    accent.Parent = mainFrame
+
+    local minimized = false
+    local function setMinimized(value)
+        minimized = value
+        mainFrame.Size = UDim2.fromOffset(510, minimized and 50 or 340)
+        sidebar.Visible = not minimized
+        panel.Visible = not minimized
+    end
+    header_button("-", -78, function() setMinimized(not minimized) end)
+    header_button("X", -40, function() mainFrame.Visible = false end)
+
+    header.Active = true
+    local moving, origin, startPos = false, nil, nil
+    add_conn(header.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            moving, origin, startPos = true, input.Position, mainFrame.Position
+        end
+    end))
+    add_conn(UIS.InputChanged:Connect(function(input)
+        if moving and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local delta = input.Position - origin
+            mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end))
+    add_conn(UIS.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then moving = false end
+    end))
+    add_conn(UIS.InputBegan:Connect(function(input, processed)
+        if not processed and input.KeyCode == Enum.KeyCode.RightShift then
+            mainFrame.Visible = not mainFrame.Visible
+        end
+    end))
+
+    local list = pages.Aim
 
     local function make_button(text, layoutOrder, onClick)
         local btn = Instance.new("TextButton")
@@ -353,6 +460,8 @@ local function make_gui()
         fwBtn:SetAttribute("active", not fwBtn:GetAttribute("active"))
         toggle_button(fwBtn, "Firework (MMB)", fwBtn:GetAttribute("active"))
     end)
+
+    fwBtn.Parent = pages.Macros
 
     -- FOV слайдер
     local sliderHolder = Instance.new("Frame")
@@ -454,7 +563,7 @@ local function make_gui()
 
     local distFill = Instance.new("Frame")
     distFill.Size = UDim2.new((MAX_DIST - 50) / 450, 0, 1, 0)
-    distFill.BackgroundColor3 = Color3.fromRGB(80, 200, 255)
+    distFill.BackgroundColor3 = Color3.fromRGB(255, 80, 80)
     distFill.BorderSizePixel = 0
     distFill.Parent = distTrack
     local dfCorner = Instance.new("UICorner"); dfCorner.CornerRadius = UDim.new(1, 0); dfCorner.Parent = distFill
@@ -493,7 +602,11 @@ local function make_gui()
     unloadBtn = make_button("UNLOAD", 5, function() unload() end)
     unloadBtn.TextColor3 = Color3.fromRGB(255, 80, 80)
 
-    tween(mainFrame, { Size = UDim2.new(0, 260, 0, 52 + 5 * 42 + 56) }, 0.4)
+    unloadBtn.Parent = pages.Settings
+    local hint = label(pages.Settings, "Right Shift: show / hide menu\nTitle bar: drag window\nX: hide window | Unload: stop script", 12, UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 66), Color3.fromRGB(175, 175, 185))
+    hint.TextWrapped = true
+    hint.LayoutOrder = 1
+    selectPage("Aim")
 end
 
 -- ============================================================

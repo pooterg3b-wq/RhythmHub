@@ -20,6 +20,7 @@ local TOGGLE_KEY   = Enum.KeyCode.R
 local FIREWORK_KEY = Enum.UserInputType.MouseButton3  -- MMB
 local FOV          = 250
 local SMOOTH       = 0.12
+local AIM_POINT    = "Center"
 local MAX_DIST     = 500          -- будет меняться слайдером
 local AUTO_CLICK_DIST = 3         -- радиус авто-клика (студов)
 local RGB_SPEED    = 1.5
@@ -599,6 +600,69 @@ local function make_gui()
         end
     end))
 
+    -- Aim response slider; 12 preserves the previous default.
+    local responseHolder = Instance.new("Frame")
+    responseHolder.Size = UDim2.new(1, 0, 0, 60)
+    responseHolder.BackgroundColor3 = Color3.fromRGB(28, 28, 34)
+    responseHolder.LayoutOrder = 5
+    responseHolder.Parent = list
+    round(responseHolder, 8)
+    local responseLabel = label(responseHolder, "", 13, UDim2.fromOffset(12, 4), UDim2.new(1, -24, 0, 22))
+    local responseTrack = Instance.new("Frame")
+    responseTrack.Size = UDim2.new(1, -24, 0, 6)
+    responseTrack.Position = UDim2.fromOffset(12, 39)
+    responseTrack.BackgroundColor3 = Color3.fromRGB(50, 50, 58)
+    responseTrack.BorderSizePixel = 0
+    responseTrack.Parent = responseHolder
+    round(responseTrack, 4)
+    local responseFill = Instance.new("Frame")
+    responseFill.BackgroundColor3 = Color3.fromRGB(255, 80, 80)
+    responseFill.BorderSizePixel = 0
+    responseFill.Parent = responseTrack
+    round(responseFill, 4)
+    local responseHit = Instance.new("TextButton")
+    responseHit.BackgroundTransparency = 1
+    responseHit.Text = ""
+    responseHit.Size = UDim2.new(1, 0, 0, 28)
+    responseHit.Position = UDim2.fromOffset(0, -11)
+    responseHit.Parent = responseTrack
+    local function refreshResponse()
+        local percent = math.round(SMOOTH * 100)
+        responseLabel.Text = "Aim response: " .. percent .. "%" .. (percent == 100 and " (Snap)" or "")
+        responseFill.Size = UDim2.new((percent - 1) / 99, 0, 1, 0)
+    end
+    local function setResponse(x)
+        if responseTrack.AbsoluteSize.X <= 0 then return end
+        local rel = math.clamp((x - responseTrack.AbsolutePosition.X) / responseTrack.AbsoluteSize.X, 0, 1)
+        SMOOTH = math.round(1 + 99 * rel) / 100
+        refreshResponse()
+    end
+    local responseDragging = false
+    add_conn(responseHit.MouseButton1Down:Connect(function(x)
+        responseDragging = true
+        setResponse(x)
+    end))
+    add_conn(UIS.InputChanged:Connect(function(input)
+        if responseDragging and input.UserInputType == Enum.UserInputType.MouseMovement then setResponse(input.Position.X) end
+    end))
+    add_conn(UIS.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then responseDragging = false end
+    end))
+    refreshResponse()
+    local resetResponse = make_button("Reset response (12%)", 6, function()
+        SMOOTH = 0.12
+        refreshResponse()
+    end)
+
+    local aimPointOptions = {"Center", "Head", "Neck", "Chest", "Stomach", "Legs"}
+    local aimPointIndex = 1
+    local pointBtn
+    pointBtn = make_button("Aim point: Center  >", 7, function()
+        aimPointIndex = aimPointIndex % #aimPointOptions + 1
+        AIM_POINT = aimPointOptions[aimPointIndex]
+        pointBtn.Text = "Aim point: " .. AIM_POINT .. "  >"
+    end)
+
     unloadBtn = make_button("UNLOAD", 5, function() unload() end)
     unloadBtn.TextColor3 = Color3.fromRGB(255, 80, 80)
 
@@ -721,11 +785,37 @@ local function world_to_screen(pos)
     return Vector2.new(sp.X, sp.Y), on and sp.Z > 0
 end
 
+-- Prefer rig landmarks when available; custom hitboxes use proportional estimates.
+local function aim_position(part)
+    if AIM_POINT == "Center" then return part.Position end
+    local model = part:FindFirstAncestorWhichIsA("Model")
+    if model and model:FindFirstChildOfClass("Humanoid") then
+        local function point(name)
+            local p = model:FindFirstChild(name)
+            return p and p:IsA("BasePart") and p.Position or nil
+        end
+        local head = point("Head")
+        local chest = point("UpperTorso") or point("Torso")
+        local stomach = point("LowerTorso") or point("HumanoidRootPart")
+        local left = point("LeftUpperLeg") or point("Left Leg")
+        local right = point("RightUpperLeg") or point("Right Leg")
+        local pos
+        if AIM_POINT == "Head" then pos = head
+        elseif AIM_POINT == "Neck" and head and chest then pos = head:Lerp(chest, 0.45)
+        elseif AIM_POINT == "Chest" then pos = chest
+        elseif AIM_POINT == "Stomach" then pos = stomach
+        elseif AIM_POINT == "Legs" then pos = left and right and (left + right) / 2 or left or right end
+        if pos then return pos end
+    end
+    local offsets = {Head = 0.42, Neck = 0.30, Chest = 0.17, Stomach = -0.06, Legs = -0.35}
+    return part.Position + Vector3.new(0, part.Size.Y * (offsets[AIM_POINT] or 0), 0)
+end
+
 local function find_target()
     local center = Camera.ViewportSize / 2
     -- Retain a valid target instead of switching on every frame.
     if aimEnabled and lockedTarget and targets[lockedTarget] and lockedTarget.Parent then
-        local pos = lockedTarget.Position
+        local pos = aim_position(lockedTarget)
         local sp, on = world_to_screen(pos)
         if on and (pos - Camera.CFrame.Position).Magnitude <= MAX_DIST
             and (sp - center).Magnitude <= FOV then
@@ -735,7 +825,7 @@ local function find_target()
     local best, best_score = nil, math.huge
     for part in pairs(targets) do
         if part and part.Parent then
-            local pos = part.Position
+            local pos = aim_position(part)
             local d = (pos - Camera.CFrame.Position).Magnitude
             if d <= MAX_DIST then
                 local sp, on = world_to_screen(pos)
@@ -756,7 +846,7 @@ local function update_target_indicator(target)
     if not targetDot or not fovCircle then return end
     if not target then targetDot.Visible = false; return end
     local center = Camera.ViewportSize / 2
-    local sp, on = world_to_screen(target.Position)
+    local sp, on = world_to_screen(aim_position(target))
     if not on then targetDot.Visible = false; return end
     local dx = sp.X - center.X
     local dy = sp.Y - center.Y
@@ -773,7 +863,7 @@ local function update_target_indicator(target)
 end
 
 local function aim_mouse(target, dt)
-    local sp, on = world_to_screen(target.Position)
+    local sp, on = world_to_screen(aim_position(target))
     if not on then return end
     if type(mousemoverel) ~= "function" then
         report("mouse", "Relative mouse input is unavailable; camera override is disabled.")
@@ -784,7 +874,13 @@ local function aim_mouse(target, dt)
     if magnitude <= AIM_DEADZONE then return end
     local frameScale = math.clamp(dt * 60, 0, 2)
     local alpha = 1 - (1 - math.clamp(SMOOTH * SENS, 0, 1)) ^ frameScale
-    local step = error.Unit * math.min((magnitude - AIM_DEADZONE) * alpha, AIM_MAX_STEP * frameScale)
+    local step
+    if SMOOTH >= 1 then
+        step = error
+    else
+        local limit = AIM_MAX_STEP * math.max(0.2, SMOOTH / 0.12)
+        step = error.Unit * math.min((magnitude - AIM_DEADZONE) * alpha, limit * frameScale)
+    end
     local dx = math.round(step.X)
     local dy = math.round(step.Y)
     if dx == 0 and dy == 0 then return end

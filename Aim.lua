@@ -31,6 +31,18 @@ local AIM_DEADZONE = 3     -- pixels
 local AIM_MAX_STEP = 10    -- relative mouse units per 60 Hz frame
 local AIM_DEBUG    = true
 
+-- Sword Practice: opt-in, explicitly identified NPC bots only.
+local sword = {
+    enabled = false, key = Enum.KeyCode.G, wtap = true, stap = true,
+    spacing = true, strafe = true, timing = true, recovery = true,
+    jumpReset = true, adaptiveAim = true,
+    reach = 3, gap = 0.55, cooldown = 0.55, resetTime = 0.10,
+    backTime = 0.12, strafeTime = 0.32, recoveryTime = 0.25,
+}
+local swordStatus
+local stopSword
+local swordKeyCapture = false
+
 -- ============================================================
 -- СОСТОЯНИЕ
 -- ============================================================
@@ -265,7 +277,7 @@ local function make_gui()
     titleLabel.Size = UDim2.new(1, -120, 1, 0)
     titleLabel.Position = UDim2.new(0, 16, 0, 0)
     titleLabel.BackgroundTransparency = 1
-    titleLabel.Text = "AIM HUB"
+    titleLabel.Text = "AIM HUB V2"
     titleLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
     titleLabel.Font = Enum.Font.GothamBold
     titleLabel.TextSize = 22
@@ -334,7 +346,7 @@ local function make_gui()
         end
     end
 
-    for i, name in ipairs({"Aim", "Macros", "Settings"}) do
+    for i, name in ipairs({"Aim", "Macros", "Sword Practice", "Settings"}) do
         local page = Instance.new("ScrollingFrame")
         page.Name = name .. "Page"
         page.Position = UDim2.fromOffset(4, 43)
@@ -719,6 +731,93 @@ local function make_gui()
     local hint = label(pages.Settings, "Right Shift: show / hide menu\nTitle bar: drag window\nX: hide window | Unload: stop script", 12, UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 66), Color3.fromRGB(175, 175, 185))
     hint.TextWrapped = true
     hint.LayoutOrder = 1
+    -- Independent controls: changing a setting never starts combat.
+    list = pages["Sword Practice"]
+    local order = 0
+    local function nextOrder() order += 1; return order end
+    local function switch(field, title)
+        local btn
+        btn = make_button("", nextOrder(), function()
+            sword[field] = not sword[field]
+            toggle_button(btn, title, sword[field])
+            if field == "enabled" and not sword.enabled and stopSword then stopSword() end
+        end)
+        toggle_button(btn, title, sword[field])
+    end
+    switch("enabled", "Sword practice (hold key)")
+    local keyBtn
+    keyBtn = make_button("Hold key: G (click to change)", nextOrder(), function()
+        if stopSword then stopSword() end
+        swordKeyCapture = true
+        keyBtn.Text = "Press a keyboard key (Esc cancels)"
+    end)
+    add_conn(UIS.InputBegan:Connect(function(input)
+        if not swordKeyCapture or input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+        local key = input.KeyCode
+        if key ~= Enum.KeyCode.Escape and key ~= Enum.KeyCode.Unknown and
+            key ~= TOGGLE_KEY and key ~= Enum.KeyCode.RightShift and
+            key ~= Enum.KeyCode.W and key ~= Enum.KeyCode.A and
+            key ~= Enum.KeyCode.S and key ~= Enum.KeyCode.D and key ~= Enum.KeyCode.Space then
+            sword.key = key
+        end
+        swordKeyCapture = false
+        keyBtn.Text = "Hold key: " .. sword.key.Name .. " (click to change)"
+    end))
+    swordStatus = label(list, "OFF | NPC practice only", 12, UDim2.fromOffset(0,0), UDim2.new(1,0,0,40))
+    swordStatus.TextWrapped = true
+    swordStatus.LayoutOrder = nextOrder()
+    switch("wtap", "W-tap / sprint reset")
+    switch("stap", "S-tap / close-range reset")
+    switch("spacing", "Adaptive spacing")
+    switch("strafe", "Dynamic strafing")
+    switch("timing", "Attack cooldown timing")
+    switch("recovery", "Combo recovery")
+    switch("jumpReset", "Incoming-hit jump reset")
+    switch("adaptiveAim", "Adaptive aim smoothing")
+    local editors = {}
+    local function numberSetting(field, title, min, max, unit)
+        local row = Instance.new("Frame")
+        row.BackgroundColor3 = Color3.fromRGB(28,28,34)
+        row.Size = UDim2.new(1,0,0,40)
+        row.LayoutOrder = nextOrder()
+        row.Parent = list
+        round(row,8)
+        label(row, title .. " (" .. unit .. ")", 12, UDim2.fromOffset(10,0), UDim2.new(1,-96,1,0))
+        local box = Instance.new("TextBox")
+        box.Size = UDim2.fromOffset(72,28)
+        box.Position = UDim2.new(1,-80,0,6)
+        box.BackgroundColor3 = Color3.fromRGB(44,44,52)
+        box.TextColor3 = Color3.fromRGB(240,240,245)
+        box.Font = Enum.Font.Gotham
+        box.TextSize = 13
+        box.ClearTextOnFocus = false
+        box.Text = string.format("%.2f", sword[field])
+        box.Parent = row
+        round(box,5)
+        editors[field] = box
+        add_conn(box.FocusLost:Connect(function()
+            local n = tonumber(box.Text)
+            if n and n == n then sword[field] = math.clamp(n,min,max) end
+            box.Text = string.format("%.2f", sword[field])
+        end))
+    end
+    numberSetting("reach","Attack reach",1,8,"studs")
+    numberSetting("gap","Spacing buffer",0.15,1.5,"studs")
+    numberSetting("cooldown","Attack interval",0.15,2,"sec")
+    numberSetting("resetTime","W-tap release",0.04,0.4,"sec")
+    numberSetting("backTime","S-tap duration",0.04,0.4,"sec")
+    numberSetting("strafeTime","Strafe interval",0.12,1.5,"sec")
+    numberSetting("recoveryTime","Combo reset",0.10,1,"sec")
+    make_button("Restore practice timings", nextOrder(), function()
+        local defaults = {reach=3,gap=0.55,cooldown=0.55,resetTime=0.10,backTime=0.12,strafeTime=0.32,recoveryTime=0.25}
+        for field, value in pairs(defaults) do
+            sword[field] = value
+            editors[field].Text = string.format("%.2f",value)
+        end
+    end)
+    local note = label(list, "Hold the activation key near a practice Bot. Release to stop. Timings are starting estimates; actual game cooldown and sprint behavior may differ.", 12, UDim2.fromOffset(0,0), UDim2.new(1,0,0,70))
+    note.TextWrapped = true
+    note.LayoutOrder = nextOrder()
     selectPage("Aim")
 end
 
@@ -788,8 +887,14 @@ local function refresh()
     local function addBot(part)
         if not part or not part:IsA("BasePart") or not part:IsDescendantOf(Workspace) then return end
         if character and part:IsDescendantOf(character) then return end
-        if updated[part] then return end
-        updated[part] = { part = part, name = "Bot" }
+        local model = part:FindFirstAncestorWhichIsA("Model")
+        if model and Players:GetPlayerFromCharacter(model) then return end
+        if updated[part] then
+            -- Only mark explicitly discovered NPCs, not standard player targets.
+            if updated[part].name:lower() == "bot" then updated[part].practice = true end
+            return
+        end
+        updated[part] = { part = part, name = "Bot", practice = true }
         count = count + 1
         botCount = botCount + 1
     end
@@ -940,7 +1045,7 @@ local function update_target_indicator(target)
     targetDot.Visible = true
 end
 
-local function aim_mouse(target, dt)
+local function aim_mouse(target, dt, responseOverride)
     local sp, on = world_to_screen(aim_position(target))
     if not on then return end
     if type(mousemoverel) ~= "function" then
@@ -951,12 +1056,13 @@ local function aim_mouse(target, dt)
     local magnitude = error.Magnitude
     if magnitude <= AIM_DEADZONE then return end
     local frameScale = math.clamp(dt * 60, 0, 2)
-    local alpha = 1 - (1 - math.clamp(SMOOTH * SENS, 0, 1)) ^ frameScale
+    local response = responseOverride or SMOOTH
+    local alpha = 1 - (1 - math.clamp(response * SENS, 0, 1)) ^ frameScale
     local step
-    if SMOOTH >= 1 then
+    if response >= 1 then
         step = error
     else
-        local limit = AIM_MAX_STEP * math.max(0.2, SMOOTH / 0.12)
+        local limit = AIM_MAX_STEP * math.max(0.2, response / 0.12)
         step = error.Unit * math.min((magnitude - AIM_DEADZONE) * alpha, limit * frameScale)
     end
     local dx = math.round(step.X)
@@ -970,6 +1076,179 @@ end
 -- ГЛАВНЫЙ ЦИКЛ
 -- ============================================================
 local auto_click_cd = 0
+
+-- Sword practice state machine. No new combat automation selects player characters.
+local P = {keys={}, target=nil, lastAttack=-math.huge, lastJump=-math.huge,
+    lastHealth=nil, botHealth=nil, pending=nil, combo=0, resetUntil=0,
+    backUntil=0, recoverUntil=0, strafeUntil=0, side=1,
+    jumpUntil=0, mouseUntil=0, mouseDown=false}
+local function statusSword(value)
+    if swordStatus and swordStatus.Text ~= value then swordStatus.Text = value end
+end
+local function keySword(key, down)
+    if (P.keys[key] == true) == down then return end
+    local ok, err = pcall(function() VIM:SendKeyEvent(down,key,false,game) end)
+    if ok then P.keys[key] = down or nil
+    else report("sword_input", tostring(err)) end
+end
+local function mouseSwordUp()
+    if not P.mouseDown then return end
+    local ok = pcall(function()
+        local mouse = LP:GetMouse()
+        VIM:SendMouseButtonEvent(mouse.X, mouse.Y, 0, false, game, 0)
+    end)
+    if ok then P.mouseDown = false end
+end
+stopSword = function()
+    for _, key in ipairs({Enum.KeyCode.W,Enum.KeyCode.A,Enum.KeyCode.S,Enum.KeyCode.D,Enum.KeyCode.Space}) do
+        keySword(key,false)
+    end
+    mouseSwordUp()
+    P.target=nil; P.lastHealth=nil; P.botHealth=nil; P.pending=nil; P.combo=0
+    P.resetUntil=0; P.backUntil=0; P.recoverUntil=0; P.strafeUntil=0; P.jumpUntil=0
+    statusSword(sword.enabled and "READY | Hold " .. sword.key.Name or "OFF | NPC practice only")
+end
+local function validPractice(part)
+    local data = part and targets[part]
+    if not data or not data.practice or not part:IsDescendantOf(Workspace) then return false end
+    local model = part:FindFirstAncestorWhichIsA("Model")
+    if model and Players:GetPlayerFromCharacter(model) then return false end
+    if LP.Character and part:IsDescendantOf(LP.Character) then return false end
+    local h = model and model:FindFirstChildOfClass("Humanoid")
+    return not h or h.Health > 0
+end
+local function practiceTarget(root)
+    local maxRange = math.max(12, sword.reach + 8)
+    if validPractice(P.target) and (P.target.Position-root.Position).Magnitude <= maxRange then
+        return P.target
+    end
+    local best, bestDist = nil, maxRange
+    for part in pairs(targets) do
+        if validPractice(part) then
+            local distance = (part.Position-root.Position).Magnitude
+            local screen, visible = world_to_screen(aim_position(part))
+            if distance <= bestDist and visible and (screen-Camera.ViewportSize/2).Magnitude <= FOV then
+                best, bestDist = part,distance
+            end
+        end
+    end
+    return best
+end
+local function attackPractice(now)
+    if P.mouseDown then return false end
+    if type(mouse1click) == "function" then
+        local ok, err = pcall(mouse1click)
+        if not ok then report("sword_click",tostring(err)) end
+        return ok
+    end
+    local ok, err = pcall(function()
+        local mouse = LP:GetMouse()
+        VIM:SendMouseButtonEvent(mouse.X,mouse.Y,0,true,game,0)
+    end)
+    if ok then P.mouseDown=true; P.mouseUntil=now+0.035
+    else report("sword_click",tostring(err)) end
+    return ok
+end
+local function practiceActive()
+    return sword.enabled and not swordKeyCapture and not UIS:GetFocusedTextBox() and UIS:IsKeyDown(sword.key)
+end
+local function tickSword(dt)
+    local now = os.clock()
+    if P.mouseDown and now >= P.mouseUntil then mouseSwordUp() end
+    local char=LP.Character
+    local root=char and char:FindFirstChild("HumanoidRootPart")
+    local humanoid=char and char:FindFirstChildOfClass("Humanoid")
+    if not root or not humanoid or humanoid.Health<=0 then stopSword(); return nil end
+    local target=practiceTarget(root)
+    if not target then stopSword(); statusSword("NO PRACTICE BOT IN RANGE"); return nil end
+    local model=target:FindFirstAncestorWhichIsA("Model")
+    local botHumanoid=model and model:FindFirstChildOfClass("Humanoid")
+    local health=botHumanoid and botHumanoid.Health or nil
+    local delta=target.Position-root.Position
+    local distance=delta.Magnitude
+    if target~=P.target then
+        stopSword()
+        P.target=target; P.botHealth=health; P.lastHealth=humanoid.Health
+        P.lastAttack=-math.huge
+    end
+
+    -- A health decrease confirms a hit; custom NPCs without health use an
+    -- explicitly unverified outward-motion proxy, never a guaranteed hit.
+    if P.pending then
+        local direction=P.pending.direction
+        local away=direction and (target.Position-P.pending.position):Dot(direction) or 0
+        local confirmed=health and P.pending.health and health<P.pending.health
+        local proxy=not health and away>0.65 and now-P.pending.time<=0.40
+        if confirmed or proxy then
+            P.combo+=1
+            if sword.wtap then P.resetUntil=now+sword.resetTime end
+            if sword.stap and distance<sword.reach-sword.gap then P.backUntil=now+sword.backTime end
+            P.pending=nil
+        elseif now-P.pending.time>=0.40 then
+            P.pending=nil; P.combo=0
+            if sword.recovery then P.recoverUntil=now+sword.recoveryTime end
+        end
+    end
+    if P.lastHealth and humanoid.Health<P.lastHealth then
+        P.combo=0
+        if sword.recovery then P.recoverUntil=now+sword.recoveryTime end
+        if sword.jumpReset and humanoid.FloorMaterial~=Enum.Material.Air and now-P.lastJump>0.5 then
+            P.jumpUntil=now+0.075; P.lastJump=now
+        end
+    end
+    P.lastHealth=humanoid.Health; P.botHealth=health
+    local screen,visible=world_to_screen(aim_position(target))
+    local errorPixels=(screen-Camera.ViewportSize/2).Magnitude
+    local aligned=visible and errorPixels<=math.max(8,math.min(FOV,25+40/math.max(distance,1)))
+    local response=SMOOTH
+    if sword.adaptiveAim and SMOOTH<1 then
+        local speed=target.AssemblyLinearVelocity.Magnitude
+        response=math.clamp(SMOOTH*(0.85+math.min(distance/sword.reach,2)*0.20+math.min(speed/30,0.55)),0.01,1)
+    end
+    if visible and errorPixels<=FOV then aim_mouse(target,dt,response) end
+
+    local recovery=sword.recovery and now<P.recoverUntil
+    local back=sword.stap and (now<P.backUntil or distance<sword.reach-sword.gap)
+    local reset=sword.wtap and now<P.resetUntil
+    local forward=sword.spacing and visible and errorPixels<=FOV and not back and not reset and not recovery
+        and distance>sword.reach-sword.gap*0.5
+    if recovery and distance<sword.reach then back=true; forward=false end
+    if sword.spacing and not sword.stap and distance<sword.reach-sword.gap then back=true; forward=false end
+    keySword(Enum.KeyCode.W,forward)
+    keySword(Enum.KeyCode.S,back)
+    if now>=P.strafeUntil then
+        local lateral=delta:Dot(Camera.CFrame.RightVector)
+        if math.abs(lateral)>0.45 then P.side=lateral>0 and -1 or 1 else P.side=-P.side end
+        P.strafeUntil=now+sword.strafeTime
+    end
+    local strafe=sword.strafe and visible and errorPixels<=FOV and distance<=sword.reach+sword.gap and not recovery
+    keySword(Enum.KeyCode.A,strafe and P.side<0)
+    keySword(Enum.KeyCode.D,strafe and P.side>0)
+    keySword(Enum.KeyCode.Space,sword.jumpReset and now<P.jumpUntil)
+
+    -- Attack only with a clear line to an NPC, within calibrated reach.
+    local clear=false
+    if aligned and distance<=sword.reach and not recovery and not P.pending then
+        local params=RaycastParams.new()
+        params.FilterType=Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances={char}
+        local ray=Workspace:Raycast(root.Position,delta,params)
+        clear=not ray or ray.Instance==target or (model and ray.Instance:IsDescendantOf(model))
+    end
+    local interval=sword.timing and sword.cooldown or 0.15
+    if clear and now-P.lastAttack>=interval and attackPractice(now) then
+        P.lastAttack=now
+        P.pending={time=now,health=health,position=target.Position,direction=distance>0 and delta.Unit or nil}
+    end
+    local mode=recovery and "RECOVER" or reset and "W-TAP" or back and "S-TAP" or distance>sword.reach and "APPROACH" or "ENGAGE"
+    statusSword(string.format("%s | %.1f studs | %s %d",mode,distance,health and "Hits" or "Est. hits",P.combo))
+    return target
+end
+add_conn(UIS.InputEnded:Connect(function(input)
+    if input.KeyCode==sword.key then stopSword() end
+end))
+add_conn(UIS.WindowFocusReleased:Connect(function() stopSword() end))
+add_conn(LP.CharacterRemoving:Connect(function() stopSword() end))
 
 local function tick_aim(dt)
     if not running then return end
@@ -991,6 +1270,13 @@ local function tick_aim(dt)
         fovStroke.Transparency = active and 0 or 0.5
     end
 
+    if practiceActive() then
+        lockedTarget=nil
+        local target=tickSword(dt)
+        update_target_indicator(target)
+        return -- prevent the original auto-click/aim loop fighting practice controls
+    end
+    if P.target or P.mouseDown or next(P.keys) then stopSword() end
     if not active then lockedTarget = nil end
     local target = find_target()
     if active then lockedTarget = target end
@@ -1038,6 +1324,7 @@ end
 -- UNLOAD
 -- ============================================================
 function unload()
+    if stopSword then stopSword() end
     running = false
     if refreshThread then pcall(task.cancel, refreshThread) end
     disconnect_all()
@@ -1087,7 +1374,7 @@ end)
 
 RunService:BindToRenderStep("ws_aim", Enum.RenderPriority.Camera.Value + 1, function(dt)
     local ok, err = pcall(tick_aim, dt)
-    if not ok then report("render_error", tostring(err)) end
+    if not ok then if stopSword then stopSword() end; report("render_error", tostring(err)) end
 end)
 
 print("[By sidrimxim11] loaded.")

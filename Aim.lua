@@ -21,6 +21,7 @@ local FIREWORK_KEY = Enum.UserInputType.MouseButton3  -- MMB
 local FOV          = 250
 local SMOOTH       = 0.12
 local AIM_POINT    = "Center"
+local BODY_HEIGHT  = 5.5 -- estimated full avatar height in studs for custom hitboxes
 local MAX_DIST     = 500          -- будет меняться слайдером
 local AUTO_CLICK_DIST = 3         -- радиус авто-клика (студов)
 local RGB_SPEED    = 1.5
@@ -663,6 +664,54 @@ local function make_gui()
         pointBtn.Text = "Aim point: " .. AIM_POINT .. "  >"
     end)
 
+    local heightHolder = Instance.new("Frame")
+    heightHolder.Size = UDim2.new(1, 0, 0, 60)
+    heightHolder.BackgroundColor3 = Color3.fromRGB(28, 28, 34)
+    heightHolder.LayoutOrder = 8
+    heightHolder.Parent = list
+    round(heightHolder, 8)
+    local heightLabel = label(heightHolder, "", 13, UDim2.fromOffset(12, 4), UDim2.new(1, -24, 0, 22))
+    local heightTrack = Instance.new("Frame")
+    heightTrack.Size = UDim2.new(1, -24, 0, 6)
+    heightTrack.Position = UDim2.fromOffset(12, 39)
+    heightTrack.BackgroundColor3 = Color3.fromRGB(50, 50, 58)
+    heightTrack.BorderSizePixel = 0
+    heightTrack.Parent = heightHolder
+    round(heightTrack, 4)
+    local heightFill = Instance.new("Frame")
+    heightFill.BackgroundColor3 = Color3.fromRGB(255, 80, 80)
+    heightFill.BorderSizePixel = 0
+    heightFill.Parent = heightTrack
+    round(heightFill, 4)
+    local heightHit = Instance.new("TextButton")
+    heightHit.BackgroundTransparency = 1
+    heightHit.Text = ""
+    heightHit.Size = UDim2.new(1, 0, 0, 28)
+    heightHit.Position = UDim2.fromOffset(0, -11)
+    heightHit.Parent = heightTrack
+    local function refreshHeight()
+        heightLabel.Text = string.format("Fallback body height: %.1f studs", BODY_HEIGHT)
+        heightFill.Size = UDim2.new((BODY_HEIGHT - 2) / 10, 0, 1, 0)
+    end
+    local function setHeight(x)
+        if heightTrack.AbsoluteSize.X <= 0 then return end
+        local rel = math.clamp((x - heightTrack.AbsolutePosition.X) / heightTrack.AbsoluteSize.X, 0, 1)
+        BODY_HEIGHT = math.round((2 + rel * 10) * 10) / 10
+        refreshHeight()
+    end
+    local heightDragging = false
+    add_conn(heightHit.MouseButton1Down:Connect(function(x)
+        heightDragging = true
+        setHeight(x)
+    end))
+    add_conn(UIS.InputChanged:Connect(function(input)
+        if heightDragging and input.UserInputType == Enum.UserInputType.MouseMovement then setHeight(input.Position.X) end
+    end))
+    add_conn(UIS.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then heightDragging = false end
+    end))
+    refreshHeight()
+
     unloadBtn = make_button("UNLOAD", 5, function() unload() end)
     unloadBtn.TextColor3 = Color3.fromRGB(255, 80, 80)
 
@@ -785,11 +834,35 @@ local function world_to_screen(pos)
     return Vector2.new(sp.X, sp.Y), on and sp.Z > 0
 end
 
--- Prefer rig landmarks when available; custom hitboxes use proportional estimates.
-local function aim_position(part)
-    if AIM_POINT == "Center" then return part.Position end
+-- Resolve a rig's landmarks once per refresh when possible.
+local rigCache = setmetatable({}, {__mode = "k"})
+local function resolveRig(part)
     local model = part:FindFirstAncestorWhichIsA("Model")
-    if model and model:FindFirstChildOfClass("Humanoid") then
+    if model and model:FindFirstChildOfClass("Humanoid") then return model end
+    local data = targets[part]
+    if not data then return nil end
+    local cached = rigCache[part]
+    if cached and cached.data == data then return cached.model end
+    local exact, display, displayCount
+    displayCount = 0
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LP then
+            if player.Name == data.name then exact = player; break end
+            if player.DisplayName == data.name then display = player; displayCount = displayCount + 1 end
+        end
+    end
+    local player = exact or (displayCount == 1 and display or nil)
+    model = player and player.Character or nil
+    local root = model and (model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart)
+    if not root or not root:IsA("BasePart") or (root.Position - part.Position).Magnitude > 4 then model = nil end
+    rigCache[part] = {data = data, model = model}
+    return model
+end
+
+local function aim_position(part)
+    if AIM_POINT == "Center" then return part.Position, "hitbox center" end
+    local model = resolveRig(part)
+    if model and model.Parent then
         local function point(name)
             local p = model:FindFirstChild(name)
             return p and p:IsA("BasePart") and p.Position or nil
@@ -805,10 +878,13 @@ local function aim_position(part)
         elseif AIM_POINT == "Chest" then pos = chest
         elseif AIM_POINT == "Stomach" then pos = stomach
         elseif AIM_POINT == "Legs" then pos = left and right and (left + right) / 2 or left or right end
-        if pos then return pos end
+        if pos and (pos - part.Position).Magnitude <= math.max(5, BODY_HEIGHT) then
+            return pos, "rig landmark"
+        end
     end
-    local offsets = {Head = 0.42, Neck = 0.30, Chest = 0.17, Stomach = -0.06, Legs = -0.35}
-    return part.Position + Vector3.new(0, part.Size.Y * (offsets[AIM_POINT] or 0), 0)
+    -- Custom hitbox is centered near the chest; don't assume its size is avatar height.
+    local offsets = {Head = 0.30, Neck = 0.18, Chest = 0, Stomach = -0.15, Legs = -0.38}
+    return part.Position + Vector3.new(0, BODY_HEIGHT * (offsets[AIM_POINT] or 0), 0), "height estimate"
 end
 
 local function find_target()
@@ -846,7 +922,9 @@ local function update_target_indicator(target)
     if not targetDot or not fovCircle then return end
     if not target then targetDot.Visible = false; return end
     local center = Camera.ViewportSize / 2
-    local sp, on = world_to_screen(aim_position(target))
+    local pos, source = aim_position(target)
+    if aimEnabled then report("aim_point_" .. AIM_POINT .. "_" .. source, "Aim point: " .. AIM_POINT .. " (" .. source .. ").") end
+    local sp, on = world_to_screen(pos)
     if not on then targetDot.Visible = false; return end
     local dx = sp.X - center.X
     local dy = sp.Y - center.Y

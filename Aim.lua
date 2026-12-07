@@ -19,14 +19,14 @@ local LP           = Players.LocalPlayer
 local TOGGLE_KEY   = Enum.KeyCode.R
 local FIREWORK_KEY = Enum.UserInputType.MouseButton3  -- MMB
 local FOV          = 250
-local SMOOTH       = 0.35
+local SMOOTH       = 0.12
 local MAX_DIST     = 500          -- будет меняться слайдером
 local AUTO_CLICK_DIST = 3         -- радиус авто-клика (студов)
 local RGB_SPEED    = 1.5
 local SENS         = 1.0
--- "camera" uses the Roblox camera; "mouse" uses the executor's mousemoverel.
--- "auto" tries mouse movement and falls back to camera on a reported error.
-local AIM_METHOD   = "camera"
+-- Mouse input only; do not fight the game camera by writing its CFrame.
+local AIM_DEADZONE = 3     -- pixels
+local AIM_MAX_STEP = 10    -- relative mouse units per 60 Hz frame
 local AIM_DEBUG    = true
 
 -- ============================================================
@@ -502,6 +502,7 @@ end
 local targets = {}
 local lastDiagnostic = {}
 local refreshThread
+local lockedTarget
 
 local function report(key, message)
     if not AIM_DEBUG then return end
@@ -609,6 +610,15 @@ end
 
 local function find_target()
     local center = Camera.ViewportSize / 2
+    -- Retain a valid target instead of switching on every frame.
+    if aimEnabled and lockedTarget and targets[lockedTarget] and lockedTarget.Parent then
+        local pos = lockedTarget.Position
+        local sp, on = world_to_screen(pos)
+        if on and (pos - Camera.CFrame.Position).Magnitude <= MAX_DIST
+            and (sp - center).Magnitude <= FOV then
+            return lockedTarget
+        end
+    end
     local best, best_score = nil, math.huge
     for part in pairs(targets) do
         if part and part.Parent then
@@ -652,27 +662,21 @@ end
 local function aim_mouse(target, dt)
     local sp, on = world_to_screen(target.Position)
     if not on then return end
-    local center = Camera.ViewportSize / 2
-    -- Keep smoothing approximately consistent across frame rates.
-    local alpha = 1 - (1 - math.clamp(SMOOTH * SENS, 0, 1)) ^ (math.clamp(dt, 0, 0.1) * 60)
-    if AIM_METHOD == "mouse" or AIM_METHOD == "auto" then
-        if type(mousemoverel) == "function" then
-            local dx = (sp.X - center.X) * alpha
-            local dy = (sp.Y - center.Y) * alpha
-            local ok, err = pcall(mousemoverel, dx, dy)
-            if ok then return end
-            report("mouse", "Mouse movement failed: " .. tostring(err))
-        else
-            report("mouse", "mousemoverel is unavailable in this environment.")
-        end
-        if AIM_METHOD == "mouse" then return end
+    if type(mousemoverel) ~= "function" then
+        report("mouse", "Relative mouse input is unavailable; camera override is disabled.")
+        return
     end
-    -- Camera-based aim is independent of executor mouse movement support.
-    local current = Camera.CFrame
-    if (target.Position - current.Position).Magnitude > 0.001 then
-        local desired = CFrame.lookAt(current.Position, target.Position)
-        Camera.CFrame = current:Lerp(desired, alpha)
-    end
+    local error = sp - Camera.ViewportSize / 2
+    local magnitude = error.Magnitude
+    if magnitude <= AIM_DEADZONE then return end
+    local frameScale = math.clamp(dt * 60, 0, 2)
+    local alpha = 1 - (1 - math.clamp(SMOOTH * SENS, 0, 1)) ^ frameScale
+    local step = error.Unit * math.min((magnitude - AIM_DEADZONE) * alpha, AIM_MAX_STEP * frameScale)
+    local dx = math.round(step.X)
+    local dy = math.round(step.Y)
+    if dx == 0 and dy == 0 then return end
+    local ok, err = pcall(mousemoverel, dx, dy)
+    if not ok then report("mouse", "Mouse movement failed: " .. tostring(err)) end
 end
 
 -- ============================================================
@@ -700,7 +704,9 @@ local function tick_aim(dt)
         fovStroke.Transparency = active and 0 or 0.5
     end
 
+    if not active then lockedTarget = nil end
     local target = find_target()
+    if active then lockedTarget = target end
     if target then
         if active then
             aim_mouse(target, dt)

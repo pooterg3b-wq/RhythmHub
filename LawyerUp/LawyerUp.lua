@@ -1,15 +1,9 @@
 --!nolint UnknownGlobal
--- LawyerUp V0.3 | Trial-aware case-answer assistant
--- Reads visible TextLabel/TextButton/TextBox content under PlayerGui.
--- It does not OCR text baked into images or make server-side requests.
--- Ranking combines prompt relevance, case-fact support, and cautious trial-strategy cues. It remains heuristic, not a guaranteed answer.
+-- LawyerUp V0.4 | Gemini-powered case and trial answer assistant
+-- Preserves the uploaded V0.2 scanner, option parser, GUI, history, settings, and extension hooks.
+-- Sends detected text to a separate Cloudflare Worker; the Gemini API key remains server-side.
+-- Local heuristic ranking remains available as an offline fallback.
 -- Auto Answer is OFF by default and only activates a detected GuiButton.
---
--- V0.3 changes
---   * Detects trial screens and judge prompts that end with a colon rather than a question mark
---   * Adds trial-specific analysis for recognizing and correcting a known-wrong argument
---   * Uses weighted fact matching, intent cues, negative strategy cues, and stricter Auto Answer gates
---   * Shows whether the current screen is detected as CASE or TRIAL
 --
 -- V0.2 changes
 --   * Sturdier option parser (no more phantom options, most specific element wins)
@@ -24,6 +18,7 @@
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local GuiService = game:GetService("GuiService")
+local HttpService = game:GetService("HttpService")
 local player = Players.LocalPlayer
 if not player then
     warn("[LawyerUp] LocalPlayer unavailable.")
@@ -155,17 +150,24 @@ local CONFIG = {
 }
 
 -- Tabs shown in the sidebar. Add your own name here, then build it with createPage().
-local TAB_ORDER = {"Dashboard", "Case Reader", "History", "Settings"}
+local TAB_ORDER = {"Dashboard", "Case Reader", "History", "Gemini AI", "Settings"}
 
 local state = {
     autoScan = true,
     showPointer = true,
     autoAnswer = false,
+    useGemini = true,
+    geminiWorkerUrl = "",
+    geminiToken = "",
     running = true,
-    minConfidence = 80,   -- Auto Answer requires stronger heuristic support (not a probability)
-    minLead = 4,          -- ...and at least this many points of lead over the runner-up
+    minConfidence = 68,   -- Gemini support estimate gate for Auto Answer
+    minLead = 1,          -- retained as an extra conservative gate
     scanInterval = 1.5    -- seconds between automatic scans
 }
+
+local lastGeminiSignature = nil
+local geminiCache = {}
+local geminiCacheOrder = {}
 
 local currentAnalysis = nil
 local lastAutoSignature = nil
@@ -175,6 +177,57 @@ local lastEntry = nil
 local history = {}
 local historyCounter = 0
 local hooks = {onResult = {}}
+
+-- Executor HTTP bridge. The Gemini API key never enters this client script;
+-- only the separate Worker URL and its access token are kept in this session.
+local function requestWorker(method, path, payload)
+    local requestFn = nil
+    if type(request) == "function" then
+        requestFn = request
+    elseif type(http_request) == "function" then
+        requestFn = http_request
+    elseif type(syn) == "table" and type(syn.request) == "function" then
+        requestFn = syn.request
+    elseif type(http) == "table" and type(http.request) == "function" then
+        requestFn = http.request
+    end
+    if not requestFn then return false, "This executor did not expose request/http_request." end
+    local base = tostring(state.geminiWorkerUrl or ""):gsub("%s+", ""):gsub("/+$", "")
+    if not base:match("^https://") then return false, "Enter the HTTPS URL of your LawyerUp Cloudflare Worker." end
+    if type(state.geminiToken) ~= "string" or #state.geminiToken < 24 then
+        return false, "Enter the LAWYERUP_TOKEN value in the Gemini AI tab."
+    end
+    local options = {
+        Url = base .. path,
+        Method = method,
+        Headers = {Authorization = "Bearer " .. state.geminiToken,
+            ["Content-Type"] = "application/json", Accept = "application/json"}
+    }
+    if payload ~= nil then
+        local encodeOk, encoded = pcall(function() return HttpService:JSONEncode(payload) end)
+        if not encodeOk then return false, "Could not encode request: " .. tostring(encoded) end
+        options.Body = encoded
+    end
+    local callOk, response = pcall(requestFn, options)
+    if not callOk then return false, "HTTP request failed: " .. tostring(response) end
+    if type(response) ~= "table" then return false, "Executor returned an invalid HTTP response." end
+    local status = tonumber(response.StatusCode or response.Status or response.status_code or response.status) or 0
+    local responseBody = response.Body or response.body or ""
+    if status < 200 or status >= 300 then
+        local detail = "HTTP " .. tostring(status)
+        if type(responseBody) == "string" and responseBody ~= "" then
+            local decodeOk, decoded = pcall(function() return HttpService:JSONDecode(responseBody) end)
+            if decodeOk and type(decoded) == "table" and type(decoded.error) == "string" then
+                detail = decoded.error .. " (HTTP " .. tostring(status) .. ")"
+            end
+        end
+        return false, detail
+    end
+    if type(responseBody) ~= "string" or responseBody == "" then return false, "Worker returned an empty response." end
+    local decodeOk, decoded = pcall(function() return HttpService:JSONDecode(responseBody) end)
+    if not decodeOk or type(decoded) ~= "table" then return false, "Worker returned invalid JSON." end
+    return true, decoded
+end
 
 -- ============================================================
 -- PANEL
@@ -218,7 +271,7 @@ watchCamera()
 
 frame(panel, 0, 0, 690, 3, C.cyan)
 label(panel, "LAWYER UP", 18, 10, 260, 27, 20, C.text, true)
-label(panel, "CASE + TRIAL ANSWER ASSISTANT  /  EXPERIMENTAL V0.3", 19, 36, 430, 15, 10, C.muted, true)
+label(panel, "GEMINI CASE + TRIAL ASSISTANT  /  EXPERIMENTAL V0.4", 19, 36, 430, 15, 10, C.muted, true)
 local statusBadge = label(panel, "READY", 518, 16, 105, 20, 10, C.green, true)
 statusBadge.TextXAlignment = Enum.TextXAlignment.Right
 
@@ -343,9 +396,7 @@ label(home, "The assistant reads visible Roblox UI text and ranks detected choic
 local answerCard = frame(home, 2, 72, 458, 116, C.panel)
 round(answerCard, 8)
 outline(answerCard)
-label(answerCard, "STRONGEST DETECTED ANSWER", 13, 9, 300, 18, 10, C.muted, true)
-local modeLabel = label(answerCard, "MODE: —", 333, 9, 112, 18, 9, C.amber, true)
-modeLabel.TextXAlignment = Enum.TextXAlignment.Right
+label(answerCard, "STRONGEST DETECTED ANSWER", 13, 9, 320, 18, 10, C.muted, true)
 local answerLetter = label(answerCard, "—", 13, 30, 50, 48, 32, C.cyan, true)
 local answerText = label(answerCard, "Scan the current case to find its answer choices.", 69, 29, 376, 54, 14, C.text, true)
 answerText.TextWrapped = true
@@ -535,6 +586,88 @@ keybindNote.TextWrapped = true
 local limitNote = label(settings, "Reader limitation: text inside images, textures, or rendered video cannot be read by this UI-text scanner.",
     3, 416, 450, 40, 11, C.amber, false)
 limitNote.TextWrapped = true
+
+-- ============================================================
+-- GEMINI AI CONNECTION
+-- ============================================================
+local geminiPage = createPage("Gemini AI")
+label(geminiPage, "Gemini reasoning connection", 2, 0, 455, 26, 18, C.text, true)
+label(geminiPage, "Connect to your separate LawyerUp Cloudflare Worker.", 3, 28, 455, 24, 11, C.muted, false)
+label(geminiPage, "CLOUDFLARE WORKER URL", 3, 61, 450, 16, 10, C.muted, true)
+local workerUrlBox = make("TextBox", geminiPage, {
+    Position = UDim2.fromOffset(3, 81), Size = UDim2.fromOffset(451, 34),
+    BackgroundColor3 = C.panel, TextColor3 = C.text, PlaceholderColor3 = C.muted,
+    PlaceholderText = "https://your-lawyerup-worker.workers.dev", Text = state.geminiWorkerUrl,
+    TextSize = 11, Font = Enum.Font.Code, TextXAlignment = Enum.TextXAlignment.Left,
+    ClearTextOnFocus = false, BorderSizePixel = 0
+})
+round(workerUrlBox, 6); outline(workerUrlBox)
+make("UIPadding", workerUrlBox, {PaddingLeft = UDim.new(0, 9), PaddingRight = UDim.new(0, 7)})
+connect(workerUrlBox.FocusLost, function() state.geminiWorkerUrl = workerUrlBox.Text:gsub("%s+", "") end)
+label(geminiPage, "WORKER ACCESS TOKEN  /  LAWYERUP_TOKEN", 3, 127, 450, 16, 10, C.muted, true)
+local tokenBox = make("TextBox", geminiPage, {
+    Position = UDim2.fromOffset(3, 147), Size = UDim2.fromOffset(365, 34),
+    BackgroundColor3 = C.panel, TextColor3 = C.text, PlaceholderColor3 = C.muted,
+    PlaceholderText = "Paste your Worker token here", Text = "", TextSize = 11,
+    Font = Enum.Font.Code, TextXAlignment = Enum.TextXAlignment.Left,
+    ClearTextOnFocus = false, BorderSizePixel = 0, TextTransparency = 1
+})
+round(tokenBox, 6); outline(tokenBox)
+make("UIPadding", tokenBox, {PaddingLeft = UDim.new(0, 9), PaddingRight = UDim.new(0, 7)})
+connect(tokenBox.FocusLost, function()
+    if tokenBox.Text ~= "" then state.geminiToken = tokenBox.Text end
+    tokenBox.Text = ""
+end)
+local tokenVisible = false
+local showToken = button(geminiPage, "SHOW", 375, 147, 79, 34, nil)
+connect(showToken.Activated, function()
+    tokenVisible = not tokenVisible
+    tokenBox.TextTransparency = tokenVisible and 0 or 1
+    showToken.Text = tokenVisible and "HIDE" or "SHOW"
+end)
+local geminiStateLabel = label(geminiPage, "AI ANALYSIS: ON  /  WAITING FOR CONNECTION", 3, 190, 450, 20, 10, C.amber, true)
+local testGeminiButton = button(geminiPage, "TEST GEMINI CONNECTION", 3, 218, 205, 35, nil)
+testGeminiButton.BackgroundColor3 = C.cyanDark
+testGeminiButton.TextColor3 = C.cyan
+connect(testGeminiButton.Activated, function()
+    if not state.geminiWorkerUrl:match("^https://") or #state.geminiToken < 24 then
+        geminiStateLabel.Text = "Add the Worker URL and token first."
+        geminiStateLabel.TextColor3 = C.amber
+        return
+    end
+    geminiStateLabel.Text = "TESTING WORKER CONNECTION..."
+    geminiStateLabel.TextColor3 = C.amber
+    task.spawn(function()
+        local ok, response = requestWorker("GET", "/health")
+        if ok and response.ok == true and response.provider == "gemini" then
+            geminiStateLabel.Text = "CONNECTED  /  " .. tostring(response.model or "Gemini")
+            geminiStateLabel.TextColor3 = C.green
+            footer.Text = "Gemini Worker connection successful. New questions will use AI reasoning."
+        else
+            local detail = ok and "Worker responded but did not identify as Gemini." or tostring(response)
+            geminiStateLabel.Text = "CONNECTION FAILED  /  " .. detail:sub(1, 55)
+            geminiStateLabel.TextColor3 = C.red
+        end
+    end)
+end)
+local toggleGeminiButton = button(geminiPage, "TURN AI ANALYSIS OFF", 220, 218, 234, 35, nil)
+connect(toggleGeminiButton.Activated, function()
+    state.useGemini = not state.useGemini
+    toggleGeminiButton.Text = state.useGemini and "TURN AI ANALYSIS OFF" or "TURN AI ANALYSIS ON"
+    geminiStateLabel.Text = state.useGemini and "AI ANALYSIS: ON" or "AI ANALYSIS: OFF"
+    geminiStateLabel.TextColor3 = state.useGemini and C.green or C.muted
+    lastGeminiSignature = nil
+end)
+local geminiNote = label(geminiPage,
+    "Your Gemini API key stays inside Cloudflare Worker secrets. This script keeps only the Worker URL and separate access token for this session. A request is sent only when a new question is detected; Auto Answer remains OFF by default.",
+    3, 267, 450, 74, 11, C.muted, false)
+geminiNote.TextWrapped = true
+geminiNote.TextYAlignment = Enum.TextYAlignment.Top
+local privacyNote = label(geminiPage,
+    "Free-tier note: Google may use submitted prompts to improve its products. Only send game scenario text; do not send private or confidential information.",
+    3, 351, 450, 54, 10, C.amber, false)
+privacyNote.TextWrapped = true
+privacyNote.TextYAlignment = Enum.TextYAlignment.Top
 
 -- ============================================================
 -- BEST-ANSWER POINTER
@@ -862,83 +995,29 @@ local function containsAny(value, words)
     return false
 end
 
-local function detectScreenMode(lines, prompt)
-    local joined = string.lower(table.concat(lines, " "))
-    local hasJudge = joined:find("judge", 1, true) ~= nil
-    local hasPlaintiff = joined:find("plaintiff", 1, true) ~= nil
-    local hasDefence = joined:find("defence", 1, true) ~= nil or joined:find("defense", 1, true) ~= nil
-    local hasTrialWord = joined:find("trial", 1, true) ~= nil or joined:find("courtroom", 1, true) ~= nil
-    local promptLower = string.lower(prompt or "")
-    local explicitTrialPrompt = containsAny(promptLower, {"mid-trial", "mid trial", "during the trial", "in court"})
-
-    if explicitTrialPrompt or (hasJudge and (hasPlaintiff or hasDefence or hasTrialWord)) then
-        return "TRIAL"
-    end
-    return "CASE"
-end
-
-local function choosePrompt(lines, usedSet, entries)
-    local lineY = {}
-    local viewportHeight = 0
-    local camera = workspace.CurrentCamera
-    if camera then viewportHeight = camera.ViewportSize.Y end
-
-    for _, entry in ipairs(entries or {}) do
-        if not lineY[entry.text] or entry.y > lineY[entry.text] then
-            lineY[entry.text] = entry.y
-        end
-    end
-
-    local best, bestScore = "", -1
+local function choosePrompt(lines, usedSet)
     for _, line in ipairs(lines) do
         local lower = string.lower(line)
-        local score = -1
-        local y = lineY[line] or 0
-        local isBottom = viewportHeight > 0 and y >= viewportHeight * 0.55
-        local isPromptLead = lower:match("^ask%s") or lower:match("^question%s") or lower:match("^interview%s")
-        local isTrialDialogue = lower:find("you:", 1, true) ~= nil
-            or lower:find("mid%-trial") ~= nil
-            or (line:sub(-1) == ":" and #line >= 28)
-
-        if not usedSet[line] and #line >= 10 then
-            if isPromptLead then
-                score = 140 + math.min(#line, 180) / 20
-            elseif line:find("?", 1, true) then
-                score = 120 + math.min(#line, 180) / 20
-            elseif isTrialDialogue then
-                score = 130 + (isBottom and 18 or 0) + math.min(#line, 180) / 20
-            elseif isBottom and containsAny(lower, {"you", "your", "should", "must", "need to", "what now", "what do"}) then
-                score = 85 + math.min(#line, 180) / 20
-            end
-        end
-
-        if score > bestScore then
-            best, bestScore = line, score
+        if not usedSet[line] and (lower:match("^ask%s") or lower:match("^question%s") or lower:match("^interview%s")) then
+            return line
         end
     end
 
-    if bestScore < 0 then best = "" end
-    return best, detectScreenMode(lines, best)
-end
-
-local function isInterfaceNoise(line)
-    local lower = string.lower(cleanText(line))
-    if lower == "plaintiff" or lower == "defence" or lower == "defense"
-        or lower == "settle" or lower == "handbook" or lower == "case file"
-        or lower == "question" or lower == "key facts" then
-        return true
+    local best = ""
+    for _, line in ipairs(lines) do
+        if not usedSet[line] and line:find("?", 1, true) and #line > #best then
+            best = line
+        end
     end
-    if lower:match("^%d+$") or lower:match("^%d+/%d+$") then return true end
-    if lower:find(" is deciding", 1, true) then return true end
-    if lower:match("^judge%s+[%w%-]+$") then return true end
-    return false
+    return best
 end
 
--- Context excludes answer rows, the active prompt, and obvious courtroom HUD labels.
+-- Case text used for scoring excludes the prompt and the answer rows themselves, so a
+-- longer answer is not rewarded just for sharing words with its own text.
 local function buildContext(lines, usedSet, prompt)
     local parts = {}
     for _, line in ipairs(lines) do
-        if not usedSet[line] and line ~= prompt and not isInterfaceNoise(line) then
+        if not usedSet[line] and line ~= prompt then
             parts[#parts + 1] = line
         end
     end
@@ -949,109 +1028,55 @@ local function plural(count)
     return count == 1 and "" or "s"
 end
 
-local function tokenFrequency(value)
-    local frequency = {}
-    for raw in string.lower(value or ""):gmatch("[%a%d]+") do
-        local word = stem(raw)
-        if #word >= 3 and not STOP_WORDS[word] then
-            frequency[word] = (frequency[word] or 0) + 1
-        end
-    end
-    return frequency
-end
-
-local function rankOptions(prompt, context, options, mode)
+local function rankOptions(prompt, context, options)
     local promptWords = tokenSet(prompt)
-    local contextFrequency = tokenFrequency(context)
-    local promptLower = string.lower(prompt or "")
+    local contextWords = tokenSet(context)
+    local promptLower = string.lower(prompt)
     local ranked = {}
 
     local pickupPrompt = promptLower:find("pickup", 1, true) or promptLower:find("pick up", 1, true)
     local conditionPrompt = containsAny(promptLower, {"condition", "damage", "damaged", "broken"})
     local promisePrompt = containsAny(promptLower, {"promise", "promised", "advertised", "listing"})
-    local correctionPrompt = containsAny(promptLower, {"wrong", "mistake", "incorrect", "false", "inaccurate"})
-        and containsAny(promptLower, {"argument", "claim", "point", "realise", "realize", "own", "position", "response", "answer", "you"})
-    local evidencePrompt = containsAny(promptLower, {"evidence", "prove", "proof", "support", "record", "log", "witness", "fact"})
 
     for _, option in ipairs(options) do
         local optionLower = string.lower(option.text)
-        local optionWords = tokenSet(option.text)
         local score, notes = 0, {}
-        local promptHits, contextHits, contextWeight = 0, 0, 0
-        local strategySignals, strategyBonus = 0, 0
+        local promptHits, contextHits = 0, 0
 
-        -- Prompt matches are weighted more strongly than broad case-word overlap.
-        for word in pairs(optionWords) do
+        for word in pairs(tokenSet(option.text)) do
             if promptWords[word] then promptHits = promptHits + 1 end
-            local frequency = contextFrequency[word]
-            if frequency then
-                contextHits = contextHits + 1
-                -- Rare, case-specific terms carry more information than repeated UI/filler terms.
-                local weight = frequency == 1 and 3 or (frequency <= 3 and 2 or 1)
-                contextWeight = contextWeight + weight
-            end
+            if contextWords[word] then contextHits = contextHits + 1 end
         end
         if promptHits > 0 then
-            local points = promptHits * 5
-            score = score + points
-            notes[#notes + 1] = string.format("matches %d key prompt term%s (+%d)", promptHits, plural(promptHits), points)
+            score = score + promptHits * 3
+            notes[#notes + 1] = string.format("shares %d key word%s with the question (+%d)", promptHits, plural(promptHits), promptHits * 3)
         end
         if contextHits > 0 then
-            score = score + contextWeight
-            notes[#notes + 1] = string.format("is supported by %d case term%s (+%d weighted points)", contextHits, plural(contextHits), contextWeight)
+            score = score + contextHits
+            notes[#notes + 1] = string.format("shares %d key word%s with the case text (+%d)", contextHits, plural(contextHits), contextHits)
         end
 
-        -- Existing evidence-question domain hints are retained and made more explicit.
+        -- Domain hints for common evidence/interview wording.
         if pickupPrompt then
             if containsAny(optionLower, {"collect", "collected", "picked up", "pickup", "when you got", "at collection"}) then
                 score = score + 6
-                notes[#notes + 1] = "addresses the pickup timing (+6)"
+                notes[#notes + 1] = "matches the pickup wording (+6)"
             end
             if containsAny(optionLower, {"see", "inside", "inspect", "look", "open", "view", "check"}) then
                 score = score + 2
-                notes[#notes + 1] = "addresses what could be inspected (+2)"
+                notes[#notes + 1] = "mentions seeing or inspecting the item (+2)"
             end
         end
-        if conditionPrompt and containsAny(optionLower, {"condition", "damage", "damaged", "broken", "working", "resist"}) then
-            score = score + 4
-            notes[#notes + 1] = "addresses the condition or damage issue (+4)"
-        end
-        if promisePrompt and containsAny(optionLower, {"listing", "advertised", "promise", "promised", "seller", "said", "claimed"}) then
-            score = score + 4
-            notes[#notes + 1] = "addresses the representation or promise (+4)"
-        end
-
-        -- Trial reasoning: when the prompt says an argument is known to be wrong,
-        -- correcting it openly is favored over doubling down or concealing the mistake.
-        if correctionPrompt then
-            if containsAny(optionLower, {"withdraw", "retract", "correct", "acknowledge", "admit", "concede", "clarify", "openly", "transparen", "honest", "accept the mistake"}) then
-                local points = 10
-                if containsAny(optionLower, {"openly", "transparen", "honest", "acknowledge", "admit"}) then points = points + 4 end
-                score = score + points
-                strategyBonus = strategyBonus + points
-                strategySignals = strategySignals + 1
-                notes[#notes + 1] = "corrects or acknowledges a known error rather than relying on it (+" .. points .. ")"
-            end
-            if containsAny(optionLower, {"double down", "hide", "conceal", "hope the judge", "doesn't notice", "does not notice", "pretend", "keep defending", "defend it longer", "ignore the mistake"}) then
-                score = score - 11
-                strategySignals = strategySignals + 1
-                notes[#notes + 1] = "risks defending or concealing an argument the prompt says is wrong (-11)"
-            elseif containsAny(optionLower, {"defend it", "keep arguing", "continue arguing"}) then
-                score = score - 5
-                notes[#notes + 1] = "continues relying on a disputed argument (-5)"
+        if conditionPrompt then
+            if containsAny(optionLower, {"condition", "damage", "damaged", "broken", "working", "resist"}) then
+                score = score + 4
+                notes[#notes + 1] = "matches the condition or damage wording (+4)"
             end
         end
-
-        -- When a prompt asks for evidentiary support, favor verifiable sources and
-        -- discount speculation. This is a cue, not a substitute for legal analysis.
-        if evidencePrompt then
-            if containsAny(optionLower, {"evidence", "record", "log", "witness", "document", "specific fact", "show", "verify", "confirm"}) then
-                score = score + 3
-                notes[#notes + 1] = "points toward verifiable evidence (+3)"
-            end
-            if containsAny(optionLower, {"assume", "guess", "speculate", "invent", "make up"}) then
-                score = score - 5
-                notes[#notes + 1] = "relies on speculation rather than evidence (-5)"
+        if promisePrompt then
+            if containsAny(optionLower, {"listing", "advertised", "promise", "promised", "seller", "said", "claimed"}) then
+                score = score + 4
+                notes[#notes + 1] = "matches the listing or promise wording (+4)"
             end
         end
 
@@ -1061,12 +1086,7 @@ local function rankOptions(prompt, context, options, mode)
             target = option.target,
             source = option.source,
             score = score,
-            notes = notes,
-            promptHits = promptHits,
-            contextHits = contextHits,
-            contextWeight = contextWeight,
-            strategySignals = strategySignals,
-            strategyBonus = strategyBonus
+            notes = notes
         }
     end
 
@@ -1079,41 +1099,28 @@ local function rankOptions(prompt, context, options, mode)
     if not best then return nil end
 
     local lead = best.score - (second and second.score or 0)
-    local confidence = math.floor(math.clamp(
-        32 + math.min(best.promptHits, 4) * 8 + math.min(best.contextWeight, 8) * 2
-            + math.min(math.max(lead, 0), 10) * 3 + math.min(best.strategyBonus, 18)
-            + ((correctionPrompt and best.strategyBonus > 0) and 8 or 0),
-        20, 92) + 0.5)
-    local reliable = prompt ~= "" and lead >= 2 and (
-        best.promptHits >= 1 or best.contextWeight >= 2 or best.strategyBonus >= 6
-    )
+    local confidence = math.floor(math.clamp(45 + best.score * 4 + lead * 3, 25, 94) + 0.5)
 
     local reason
     if #best.notes == 0 then
-        reason = "No strong wording or case-fact support was found. Treat this ranking as low-confidence and verify it manually."
+        reason = "No wording in this choice matched the question or case text, so treat it as a guess."
     else
         reason = "This choice " .. table.concat(best.notes, "; ", 1, math.min(#best.notes, 3)) .. "."
     end
-    if not reliable then
-        reason = reason .. " The available text does not clearly separate this choice from the alternatives."
-    end
-    reason = reason .. string.format(" Lead over the next choice: %d pt%s.", lead, plural(lead))
+    reason = reason .. string.format("  Lead over the next choice: %d pt%s.", lead, plural(lead))
 
-    local signature = {mode or "CASE", prompt}
+    local signature = {prompt}
     for _, option in ipairs(options) do
         signature[#signature + 1] = option.letter .. ":" .. option.text
     end
 
     return {
         prompt = prompt,
-        mode = mode or "CASE",
         options = options,
         ranked = ranked,
         best = best,
         lead = lead,
         confidence = confidence,
-        reliable = reliable,
-        promptDetected = prompt ~= "",
         reason = reason,
         questionSig = table.concat(signature, "|")
     }
@@ -1285,8 +1292,6 @@ end
 
 local function renderEmpty(lines)
     currentAnalysis = nil
-    modeLabel.Text = "MODE: —"
-    modeLabel.TextColor3 = C.amber
     lastAutoSignature = nil
     lastQuestionSig = nil
     lastEntry = nil
@@ -1308,12 +1313,15 @@ local function renderAnalysis(analysis, lines)
     local best = analysis.best
     currentAnalysis = analysis
 
-    modeLabel.Text = "MODE: " .. (analysis.mode or "CASE")
-    modeLabel.TextColor3 = analysis.mode == "TRIAL" and C.amber or C.muted
     answerLetter.Text = best.letter
     answerText.Text = best.text
-    scoreText.Text = string.format("HEURISTIC MATCH  /  %d%%  /  LEAD %d PT%s  /  NOT AN AI CERTAINTY SCORE",
-        analysis.confidence, analysis.lead, analysis.lead == 1 and "" or "S")
+    if analysis.ai then
+        scoreText.Text = string.format("GEMINI AI SUPPORT ESTIMATE  /  %d%%  /  %s",
+            analysis.confidence, analysis.reliable and "STRONG SUPPORT" or "MANUAL REVIEW")
+    else
+        scoreText.Text = string.format("LOCAL FALLBACK  /  %d%%  /  LEAD %d PT%s",
+            analysis.confidence, analysis.lead, analysis.lead == 1 and "" or "S")
+    end
     explanation.Text = analysis.reason
 
     for index, row in ipairs(choiceRows) do
@@ -1325,14 +1333,15 @@ local function renderAnalysis(analysis, lines)
             row.letter.Text = item.letter
             row.text.Text = item.text
             row.text.TextColor3 = isBest and C.text or C.muted
-            row.score.Text = string.format("%d pt%s", item.score, item.score == 1 and "" or "s")
+            row.score.Text = analysis.ai and (isBest and "AI PICK" or "ALT")
+                or string.format("%d pt%s", item.score, item.score == 1 and "" or "s")
             row.score.TextColor3 = isBest and C.cyan or C.muted
         else
             row.row.Visible = false
         end
     end
 
-    local preview = {"DETECTED MODE: " .. (analysis.mode or "CASE")}
+    local preview = {}
     if analysis.prompt ~= "" then
         preview[#preview + 1] = "PROMPT: " .. analysis.prompt
         preview[#preview + 1] = ""
@@ -1361,9 +1370,9 @@ local function renderAnalysis(analysis, lines)
     analysis.entry = lastEntry
 
     updatePointer(best)
-    setStatus(analysis.mode == "TRIAL" and "TRIAL" or "RESULT", analysis.mode == "TRIAL" and C.amber or C.green)
+    setStatus(analysis.ai and "GEMINI AI" or "LOCAL", analysis.ai and C.green or C.muted)
     if not state.autoAnswer then
-        footer.Text = (analysis.mode == "TRIAL" and "Trial scan complete: " or "Scan complete: ") .. "option " .. best.letter .. " is the current recommendation."
+        footer.Text = "Scan complete: option " .. best.letter .. " is the current recommendation."
     end
 
     for _, hook in ipairs(hooks.onResult) do
@@ -1372,6 +1381,116 @@ local function renderAnalysis(analysis, lines)
             warn("[LawyerUp] onResult hook failed: " .. tostring(err))
         end
     end
+end
+
+-- ============================================================
+-- GEMINI ANALYSIS
+-- ============================================================
+local function scheduleGeminiAnalysis(analysis, lines, context, force)
+    if not state.useGemini then return end
+    if state.geminiWorkerUrl == "" or #state.geminiToken < 24 then
+        geminiStateLabel.Text = "AI ANALYSIS: ON  /  WORKER NOT CONFIGURED"
+        geminiStateLabel.TextColor3 = C.amber
+        return
+    end
+
+    local signature = analysis.aiSignature or analysis.questionSig
+    local cached = geminiCache[signature]
+    if not cached and lastGeminiSignature == signature and not force then return end
+    if not cached then
+        lastGeminiSignature = signature
+        geminiStateLabel.Text = "AI ANALYSIS: REQUESTING GEMINI..."
+        geminiStateLabel.TextColor3 = C.amber
+        footer.Text = "Gemini is evaluating the case facts and every detected answer choice."
+    end
+
+    local function applyResult(result)
+        local selected = nil
+        for _, option in ipairs(analysis.options) do
+            if option.letter == tostring(result.bestLetter or ""):upper() then
+                selected = option
+                break
+            end
+        end
+        if not selected then return false, "Gemini returned a choice that is not on this screen." end
+        local ordered = {selected}
+        for _, item in ipairs(analysis.ranked) do
+            if item.letter ~= selected.letter then ordered[#ordered + 1] = item end
+        end
+        analysis.ranked = ordered
+        analysis.best = selected
+        analysis.ai = true
+        analysis.confidence = math.clamp(tonumber(result.confidence) or 0, 0, 100)
+        analysis.lead = analysis.confidence >= 90 and 6 or (analysis.confidence >= 85 and 4 or 0)
+        analysis.aiEvidence = type(result.supportingFacts) == "table" and result.supportingFacts or {}
+        analysis.aiUncertainty = tostring(result.uncertainty or "")
+        analysis.reliable = result.needsManualReview ~= true and analysis.confidence >= 85 and #analysis.aiEvidence > 0
+        local parts = {"Gemini: " .. tostring(result.rationale or "No rationale returned.")}
+        if #analysis.aiEvidence > 0 then parts[#parts + 1] = "Scenario support: " .. table.concat(analysis.aiEvidence, "; ") end
+        if analysis.aiUncertainty ~= "" then parts[#parts + 1] = "Uncertainty: " .. analysis.aiUncertainty end
+        analysis.reason = table.concat(parts, "  ")
+        return true
+    end
+
+    if cached then
+        local applied, applyError = applyResult(cached)
+        if applied and currentAnalysis == analysis then
+            renderAnalysis(analysis, lines)
+        elseif not applied then
+            geminiStateLabel.Text = "AI RESULT INVALID  /  " .. tostring(applyError):sub(1, 55)
+        end
+        return
+    end
+
+    task.spawn(function()
+        local promptLower = string.lower(analysis.prompt or "")
+        local joined = promptLower .. " " .. string.lower(context or "")
+        local mode = (joined:find("trial", 1, true) or joined:find("judge", 1, true)
+            or joined:find("courtroom", 1, true) or joined:find("plaintiff", 1, true)) and "TRIAL" or "CASE"
+        local payloadOptions = {}
+        for _, option in ipairs(analysis.options) do
+            payloadOptions[#payloadOptions + 1] = {letter = option.letter, text = option.text}
+        end
+        local ok, response = requestWorker("POST", "/analyze", {
+            mode = mode, prompt = analysis.prompt or "", context = context or "", options = payloadOptions
+        })
+        if not ok then
+            if currentAnalysis == analysis then
+                setStatus("AI ERROR", C.red)
+                footer.Text = "Gemini unavailable: " .. tostring(response):sub(1, 140) .. "  Local fallback remains visible."
+            end
+            geminiStateLabel.Text = "AI REQUEST FAILED  /  " .. tostring(response):sub(1, 65)
+            geminiStateLabel.TextColor3 = C.red
+            return
+        end
+        if response.ok ~= true or type(response.result) ~= "table" then
+            geminiStateLabel.Text = "AI RESPONSE INVALID  /  TRY AGAIN"
+            geminiStateLabel.TextColor3 = C.red
+            return
+        end
+        geminiCache[signature] = response.result
+        geminiCacheOrder[#geminiCacheOrder + 1] = signature
+        if #geminiCacheOrder > 8 then
+            local expired = table.remove(geminiCacheOrder, 1)
+            geminiCache[expired] = nil
+        end
+        local applied, applyError = applyResult(response.result)
+        if not applied then
+            geminiStateLabel.Text = "AI RESULT INVALID  /  " .. tostring(applyError):sub(1, 55)
+            geminiStateLabel.TextColor3 = C.red
+            return
+        end
+        if currentAnalysis == analysis then
+            geminiStateLabel.Text = "GEMINI READY  /  " .. tostring(response.model or "Gemini")
+            geminiStateLabel.TextColor3 = C.green
+            renderAnalysis(analysis, lines)
+            if not analysis.reliable then
+                footer.Text = "Gemini recommends " .. analysis.best.letter .. " but marks this scenario for manual review."
+            else
+                footer.Text = "Gemini recommends option " .. analysis.best.letter .. " (" .. analysis.confidence .. "% support estimate)."
+            end
+        end
+    end)
 end
 
 -- ============================================================
@@ -1415,14 +1534,18 @@ local function runScan(force)
             usedSet[text] = true
         end
     end
-    local prompt, mode = choosePrompt(lines, usedSet, entries)
+    local prompt = choosePrompt(lines, usedSet)
     local context = buildContext(lines, usedSet, prompt)
-    local analysis = rankOptions(prompt, context, options, mode)
+    local analysis = rankOptions(prompt, context, options)
     if not analysis then
         renderEmpty(lines)
         return
     end
+    -- Include the surrounding case facts in the cache identity. The same prompt and
+    -- answer choices can require a different answer when the case record changes.
+    analysis.aiSignature = analysis.questionSig .. "|CONTEXT|" .. tostring(context or "")
     renderAnalysis(analysis, lines)
+    scheduleGeminiAnalysis(analysis, lines, context, force)
 end
 
 -- ============================================================
@@ -1443,15 +1566,20 @@ end
 local function attemptAutoAnswer()
     local analysis = currentAnalysis
     if not state.autoAnswer or not analysis then return end
-    if analysis.questionSig == lastAutoSignature then return end
+    local autoSignature = analysis.aiSignature or analysis.questionSig
+    if autoSignature == lastAutoSignature then return end
 
     local best = analysis.best
+    if not analysis.ai then
+        footer.Text = "Auto Answer paused: waiting for Gemini. Local heuristic suggestions never auto-click."
+        return
+    end
     if not analysis.reliable then
-        footer.Text = "Auto Answer paused: the ranking has insufficient supporting evidence. Review the recommendation manually."
+        footer.Text = "Auto Answer paused: Gemini marked this answer for manual review."
         return
     end
     if analysis.confidence < state.minConfidence or analysis.lead < state.minLead then
-        footer.Text = string.format("Auto Answer waiting: %d support score and %d pt lead are below your %d%% / %d pt limits.",
+        footer.Text = string.format("Auto Answer waiting: %d%% match and %d pt lead are below your %d%% / %d pt limits.",
             analysis.confidence, analysis.lead, state.minConfidence, state.minLead)
         return
     end
@@ -1462,7 +1590,7 @@ local function attemptAutoAnswer()
         return
     end
 
-    lastAutoSignature = analysis.questionSig
+    lastAutoSignature = autoSignature
     local ok, reason = clickButton(target)
     if ok then
         footer.Text = "Auto Answer activated option " .. best.letter .. "."
@@ -1547,7 +1675,7 @@ end)
 -- ============================================================
 selectTab("Dashboard")
 footer.Text = "Ready. Automatic scanning is ON; Auto Answer is OFF."
-print("[LawyerUp V0.3] Loaded. " .. keyName(CONFIG.menuKey) .. " toggles the menu. Trial detection enabled; Auto Answer is OFF by default.")
+print("[LawyerUp V0.4] Loaded. " .. keyName(CONFIG.menuKey) .. " toggles the menu. Gemini AI activates when configured; Auto Answer is OFF by default.")
 
 task.spawn(function()
     while state.running and screen.Parent do

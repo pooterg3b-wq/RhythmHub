@@ -4,10 +4,12 @@ A standalone Roblox client-side assistant prototype for the **Lawyer Up** experi
 
 ## Install
 
-Run the raw GitHub loader in the intended Roblox client executor:
+Paste the contents of [Loader.lua](./Loader.lua) into Chimera. It checks the HTTP download, `loadstring` availability, compilation, and script startup, and reports the failing stage instead of producing an unexplained nil-call error.
 
-```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/pooterg3b-wq/RhythmHub/main/LawyerUp/LawyerUp.lua"))()
+The loader downloads the current script from:
+
+```text
+https://raw.githubusercontent.com/pooterg3b-wq/RhythmHub/main/LawyerUp/LawyerUp.lua
 ```
 
 ## V0.1 features

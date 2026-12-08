@@ -520,11 +520,11 @@ local function collectOptions()
 end
 
 local STOP_WORDS = {
-    a=true, an=true, and=true, are=true, as=true, at=true, be=true, been=true,
+    a=true, an=true, ["and"]=true, are=true, as=true, at=true, be=true, been=true,
     but=true, by=true, could=true, did=true, do=true, does=true, for=true,
     from=true, had=true, has=true, have=true, he=true, her=true, him=true,
     his=true, how=true, i=true, in=true, into=true, is=true, it=true, its=true,
-    me=true, my=true, of=true, on=true, or=true, our=true, she=true, that=true,
+    me=true, my=true, of=true, on=true, ["or"]=true, our=true, she=true, that=true,
     the=true, their=true, them=true, there=true, these=true, they=true, this=true,
     to=true, was=true, we=true, were=true, what=true, when=true, where=true,
     which=true, who=true, why=true, will=true, with=true, would=true, you=true,

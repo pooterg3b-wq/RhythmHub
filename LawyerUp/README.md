@@ -1,46 +1,45 @@
-# Lawyer Up — V0.1 Experimental
+# Lawyer Up — V0.3 Experimental
 
-A standalone Roblox client-side assistant prototype for the **Lawyer Up** experience.
+A standalone Roblox client-side assistant prototype for the **Lawyer Up** experience. V0.3 is based on the uploaded V0.2 source and preserves its GUI, history, settings, extension hooks, and existing case-question workflow.
 
 ## Install
 
-Paste the contents of [Loader.lua](./Loader.lua) into Chimera. It checks the HTTP download, `loadstring` availability, compilation, and script startup, and reports the failing stage instead of producing an unexplained nil-call error.
-
-The loader downloads the current script from:
+Paste the contents of [Loader.lua](./Loader.lua) into Chimera. The loader downloads the current script from:
 
 ```text
 https://raw.githubusercontent.com/pooterg3b-wq/RhythmHub/main/LawyerUp/LawyerUp.lua
 ```
 
-## V0.1 features
+## V0.3 changes
 
-- Dark charcoal and cyan draggable GUI.
-- Dashboard, Case Reader, and Settings tabs.
-- Reads visible `TextLabel`, `TextButton`, and `TextBox` text under the local player's `PlayerGui`.
-- Tries to identify A–F answer choices in common Roblox GUI layouts.
-- Uses a lightweight keyword/context heuristic to rank detected choices.
-- Shows a best-answer pointer when a target UI object can be located.
-- Automatic scanning every two seconds (can be disabled).
-- Auto Answer toggle is **OFF by default**.
-- Auto Answer only attempts to activate a detected `GuiButton` when the heuristic score and score margin pass a threshold.
+- Detects trial-style screens using judge/courtroom labels and trial prompt wording.
+- Recognizes judge dialogue prompts that end with a colon (for example, "Mid-trial ... You:") rather than a question mark.
+- Shows the detected mode as CASE or TRIAL.
+- Gives more weight to terms in the active prompt and rarer, case-specific facts.
+- Adds cautious trial reasoning for correcting a known-wrong argument rather than defending or concealing it.
+- Adds evidence-oriented cues that favor verifiable records and discount speculation.
+- Requires a detected prompt, a meaningful lead, and supporting signals before Auto Answer can act.
+- Auto Answer remains OFF by default; minimum support and lead defaults are stricter.
 
-## Known limitations
+## Preserved V0.2 features
 
-- This is an experimental heuristic, not a language model or guaranteed legal-reasoning engine. The displayed percentage is a heuristic match indicator, not a calibrated probability.
-- It reads Roblox text objects in `PlayerGui`; it does not OCR text baked into images, textures, or rendered video.
-- The game may use a custom layout that the current choice detector does not recognize.
-- Automatic selection requires a detected clickable `GuiButton`. If the experience uses a different interaction mechanism, Auto Answer will not select anything.
-- Chimera compatibility and live-game behavior have not yet been verified. Test with Auto Answer disabled first.
+- Draggable charcoal/cyan GUI with Dashboard, Case Reader, History, and Settings.
+- Ranked answer choices with explanations.
+- Answer history, right/wrong marking, and accuracy tally.
+- Adjustable scan interval, hotkeys, pointer, Auto Answer confidence and lead.
+- Extension hooks.
+
+## Limitations and testing
+
+- This remains a client-side heuristic, not a language model or guaranteed legal-reasoning engine. A displayed support score is not a calibrated probability.
+- It reads visible Roblox TextLabel, TextButton, and TextBox objects in PlayerGui. It does not OCR text baked into images, textures, or rendered video.
+- A custom game layout may still prevent question or answer detection.
+- Automatic selection requires a detected clickable GuiButton and executor support for firesignal.
+- Chimera/live-game execution has not been verified in this build. Test with Auto Answer disabled first.
 
 ## Controls
 
 - **Right Shift** — show/hide the panel.
-- **Scan Current Case** — manually run a scan.
-- **Automatic scanning** — ON by default; scans every two seconds.
-- **Best-answer pointer** — ON by default.
+- **Home** — scan now.
+- **End** — toggle Auto Answer.
 - **Auto Answer** — OFF by default.
-
-## Version history
-
-### V0.1
-- Initial standalone interface, visible-UI text scanner, heuristic answer ranking, pointer, and guarded optional button activation.

@@ -519,17 +519,13 @@ local function collectOptions()
     return options
 end
 
-local STOP_WORDS = {
-    a=true, an=true, ["and"]=true, are=true, as=true, at=true, be=true, been=true,
-    but=true, by=true, could=true, did=true, do=true, does=true, for=true,
-    from=true, had=true, has=true, have=true, he=true, her=true, him=true,
-    his=true, how=true, i=true, in=true, into=true, is=true, it=true, its=true,
-    me=true, my=true, of=true, on=true, ["or"]=true, our=true, she=true, that=true,
-    the=true, their=true, them=true, there=true, these=true, they=true, this=true,
-    to=true, was=true, we=true, were=true, what=true, when=true, where=true,
-    which=true, who=true, why=true, will=true, with=true, would=true, you=true,
-    your=true, ask=true, about=true
-}
+local STOP_WORDS = {}
+for word in string.gmatch(
+    "a an and are as at be been but by could did do does for from had has have he her him his how i in into is it its me my of on or our she that the their them there these they this to was we were what when where which who why will with would you your ask about",
+    "%S+"
+) do
+    STOP_WORDS[word] = true
+end
 
 local function stem(word)
     if #word > 6 and word:sub(-3) == "ing" then

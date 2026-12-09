@@ -160,23 +160,34 @@ local state = {
     geminiWorkerUrl = "",
     geminiToken = "",
     running = true,
-    minConfidence = 68,   -- Gemini support estimate gate for Auto Answer
-    minLead = 1,          -- retained as an extra conservative gate
+    minConfidence = 85,   -- Gemini support estimate gate for Auto Answer
     scanInterval = 1.5    -- seconds between automatic scans
 }
 
-local lastGeminiSignature = nil
+local activeRequest = nil
+local runScan
 local geminiCache = {}
 local geminiCacheOrder = {}
 
 local currentAnalysis = nil
 local lastAutoSignature = nil
-local lastTextSig = nil
+local lastTextSig, lastCaseRoot
+local casePanelName = ""
 local lastQuestionSig = nil
 local lastEntry = nil
 local history = {}
 local historyCounter = 0
 local hooks = {onResult = {}}
+
+-- Worker credentials and the AI switch define which responses are still valid.
+local function resetAnalysis()
+    activeRequest = nil
+    currentAnalysis = nil
+    lastTextSig = nil
+    table.clear(geminiCache)
+    table.clear(geminiCacheOrder)
+    if runScan then runScan(true, not state.autoScan) end
+end
 
 -- Executor HTTP bridge. The Gemini API key never enters this client script;
 -- only the separate Worker URL and its access token are kept in this session.
@@ -209,7 +220,7 @@ local function requestWorker(method, path, payload)
         options.Body = encoded
     end
     local callOk, response = pcall(requestFn, options)
-    if not callOk then return false, "HTTP request failed: " .. tostring(response) end
+    if not callOk then return false, "HTTP request failed: " .. tostring(response), 0 end
     if type(response) ~= "table" then return false, "Executor returned an invalid HTTP response." end
     local status = tonumber(response.StatusCode or response.Status or response.status_code or response.status) or 0
     local responseBody = response.Body or response.body or ""
@@ -221,7 +232,7 @@ local function requestWorker(method, path, payload)
                 detail = decoded.error .. " (HTTP " .. tostring(status) .. ")"
             end
         end
-        return false, detail
+        return false, detail, status
     end
     if type(responseBody) ~= "string" or responseBody == "" then return false, "Worker returned an empty response." end
     local decodeOk, decoded = pcall(function() return HttpService:JSONDecode(responseBody) end)
@@ -434,7 +445,7 @@ end
 -- ============================================================
 local reader = createPage("Case Reader")
 label(reader, "Detected case text", 2, 0, 450, 26, 18, C.text, true)
-label(reader, "This is the text the scanner can currently see in PlayerGui.", 3, 28, 455, 30, 11, C.muted, false).TextWrapped = true
+label(reader, "Visible prompt, evidence and choices from the active case panel.", 3, 28, 455, 30, 11, C.muted, false).TextWrapped = true
 local rawTextBox = make("TextLabel", reader, {
     Position = UDim2.fromOffset(2, 66),
     Size = UDim2.fromOffset(456, 245),
@@ -569,12 +580,22 @@ end
 
 addSwitch(settings, "Automatic scanning", 66, "autoScan", "Check visible game text on a timer (speed below).")
 addSwitch(settings, "Best-answer pointer", 116, "showPointer", "Place a small marker beside the recommended choice.")
-addSwitch(settings, "Auto Answer", 166, "autoAnswer", "Select the top choice when it clears both limits below.")
-addSlider(settings, 218, "Auto Answer minimum match", 50, 95, 1, "minConfidence", function(v)
+addSwitch(settings, "Auto Answer", 166, "autoAnswer", "Use a strong Gemini result that clears your confidence threshold.")
+addSlider(settings, 218, "Auto Answer minimum confidence", 85, 100, 1, "minConfidence", function(v)
     return string.format("%d%%", v)
 end)
-addSlider(settings, 270, "Auto Answer minimum lead", 0, 10, 1, "minLead", function(v)
-    return string.format("%d pt%s", v, v == 1 and "" or "s")
+label(settings, "Case panel name (optional)", 8, 265, 435, 18, 12, C.text, true)
+local casePanelBox = make("TextBox", settings, {
+    Position = UDim2.fromOffset(8, 286), Size = UDim2.fromOffset(442, 28),
+    Text = "", PlaceholderText = "Exact case or trial container name", ClearTextOnFocus = false,
+    BackgroundColor3 = C.panel, TextColor3 = C.text, TextSize = 12, Font = Enum.Font.Code
+})
+connect(casePanelBox.FocusLost, function()
+    local name = casePanelBox.Text:match("^%s*(.-)%s*$")
+    if name ~= casePanelName then
+        casePanelName = name
+        resetAnalysis()
+    end
 end)
 addSlider(settings, 322, "Automatic scan interval", 0.5, 5, 0.5, "scanInterval", function(v)
     return string.format("%.1f s", v)
@@ -603,7 +624,14 @@ local workerUrlBox = make("TextBox", geminiPage, {
 })
 round(workerUrlBox, 6); outline(workerUrlBox)
 make("UIPadding", workerUrlBox, {PaddingLeft = UDim.new(0, 9), PaddingRight = UDim.new(0, 7)})
-connect(workerUrlBox.FocusLost, function() state.geminiWorkerUrl = workerUrlBox.Text:gsub("%s+", "") end)
+connect(workerUrlBox.FocusLost, function()
+    local url = workerUrlBox.Text:gsub("%s+", "")
+    if url ~= state.geminiWorkerUrl then
+        state.geminiWorkerUrl = url
+        state.geminiToken = ""
+        resetAnalysis()
+    end
+end)
 label(geminiPage, "WORKER ACCESS TOKEN  /  LAWYERUP_TOKEN", 3, 127, 450, 16, 10, C.muted, true)
 local tokenBox = make("TextBox", geminiPage, {
     Position = UDim2.fromOffset(3, 147), Size = UDim2.fromOffset(365, 34),
@@ -615,7 +643,10 @@ local tokenBox = make("TextBox", geminiPage, {
 round(tokenBox, 6); outline(tokenBox)
 make("UIPadding", tokenBox, {PaddingLeft = UDim.new(0, 9), PaddingRight = UDim.new(0, 7)})
 connect(tokenBox.FocusLost, function()
-    if tokenBox.Text ~= "" then state.geminiToken = tokenBox.Text end
+    if tokenBox.Text ~= "" and tokenBox.Text ~= state.geminiToken then
+        state.geminiToken = tokenBox.Text
+        resetAnalysis()
+    end
     tokenBox.Text = ""
 end)
 local tokenVisible = false
@@ -640,6 +671,12 @@ connect(testGeminiButton.Activated, function()
     task.spawn(function()
         local ok, response = requestWorker("GET", "/health")
         if ok and response.ok == true and response.provider == "gemini" then
+            if response.apiKeyConfigured ~= true then
+                geminiStateLabel.Text = "WORKER REACHABLE  /  GEMINI API KEY MISSING"
+                geminiStateLabel.TextColor3 = C.amber
+                footer.Text = "Set GEMINI_API_KEY in the Worker secrets, then test again."
+                return
+            end
             geminiStateLabel.Text = "CONNECTED  /  " .. tostring(response.model or "Gemini")
             geminiStateLabel.TextColor3 = C.green
             footer.Text = "Gemini Worker connection successful. New questions will use AI reasoning."
@@ -656,7 +693,7 @@ connect(toggleGeminiButton.Activated, function()
     toggleGeminiButton.Text = state.useGemini and "TURN AI ANALYSIS OFF" or "TURN AI ANALYSIS ON"
     geminiStateLabel.Text = state.useGemini and "AI ANALYSIS: ON" or "AI ANALYSIS: OFF"
     geminiStateLabel.TextColor3 = state.useGemini and C.green or C.muted
-    lastGeminiSignature = nil
+    resetAnalysis()
 end)
 local geminiNote = label(geminiPage,
     "Your Gemini API key stays inside Cloudflare Worker secrets. This script keeps only the Worker URL and separate access token for this session. A request is sent only when a new question is detected; Auto Answer remains OFF by default.",
@@ -742,7 +779,7 @@ local textObjects = {}
 local cacheDirty = true
 
 local function isTextObject(object)
-    return object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox")
+    return object:IsA("TextLabel") or object:IsA("TextButton")
 end
 
 local function rebuildTextCache()
@@ -762,19 +799,39 @@ connect(playerGui.DescendantRemoving, function(object)
     if not object:IsDescendantOf(screen) then cacheDirty = true end
 end)
 
+local defaultCaseNames = {
+    case = true, casegui = true, casepanel = true, caseframe = true, caseui = true, casescreen = true,
+    trial = true, trialgui = true, trialpanel = true, trialframe = true, trialui = true, trialscreen = true
+}
+
+local function caseRoot(object)
+    local parent = object.Parent
+    while parent and parent ~= playerGui do
+        if parent:IsA("ScreenGui") or parent:IsA("Frame") or parent:IsA("ScrollingFrame") or parent:IsA("CanvasGroup") then
+            local name = parent.Name
+            if casePanelName ~= "" and name == casePanelName then return parent end
+            if casePanelName == "" and defaultCaseNames[name:lower()] then return parent end
+        end
+        parent = parent.Parent
+    end
+end
+
 local function collectEntries()
     if cacheDirty then rebuildTextCache() end
-    local entries = {}
+    local groups = {}
     for _, object in ipairs(textObjects) do
-        if object.Parent and isVisibleInTree(object) then
+        local root = caseRoot(object)
+        if root and isVisibleInTree(object) then
             local value = safeObjectText(object)
             if value ~= "" then
+                local entries = groups[root] or {}
+                groups[root] = entries
                 local position = object.AbsolutePosition
                 entries[#entries + 1] = {object = object, text = value, x = position.X, y = position.Y}
             end
         end
     end
-    return entries
+    return groups
 end
 
 local function sortByPosition(list)
@@ -819,13 +876,13 @@ local function betterCandidate(a, b)
     return #a.text > #b.text
 end
 
-local function detectOptions(entries)
+local function detectOptions(entries, root)
     -- Group text entries by their nearest three ancestors so answer rows can be found cheaply.
     local groups = {}
     for _, entry in ipairs(entries) do
         local cursor = entry.object.Parent
         local level = 0
-        while cursor and cursor ~= playerGui and level < 3 do
+        while cursor and cursor ~= root.Parent and level < 3 do
             local group = groups[cursor]
             if not group then
                 group = {}
@@ -883,7 +940,7 @@ local function detectOptions(entries)
                 -- Letter badge plus a separate answer label inside the same small row.
                 local cursor = object.Parent
                 local level = 0
-                while cursor and cursor ~= playerGui and level < 3 do
+                while cursor and cursor ~= root.Parent and level < 3 do
                     local group = groups[cursor]
                     if group and #group > CONFIG.maxRowTexts then
                         break
@@ -1290,23 +1347,24 @@ local function setStatus(text, textColor)
     statusBadge.TextColor3 = textColor
 end
 
-local function renderEmpty(lines)
+local function renderEmpty(lines, message)
+    activeRequest = nil
     currentAnalysis = nil
     lastAutoSignature = nil
     lastQuestionSig = nil
     lastEntry = nil
 
     answerLetter.Text = "—"
-    answerText.Text = "No answer choices detected."
+    answerText.Text = message or "No answer choices detected."
     scoreText.Text = "The current screen may use image-based text or a different UI layout."
     explanation.Text = "This build only reads Roblox text objects. It cannot OCR text embedded in images."
     for _, row in ipairs(choiceRows) do
         row.row.Visible = false
     end
     marker.Visible = false
-    rawTextBox.Text = #lines > 0 and table.concat(lines, "\n") or "No visible text was found in PlayerGui."
+    rawTextBox.Text = #lines > 0 and table.concat(lines, "\n") or "No active case panel selected."
     setStatus("WAITING", C.amber)
-    footer.Text = "Scan complete: no answer choices detected."
+    footer.Text = message or "Scan complete: no answer choices detected."
 end
 
 local function renderAnalysis(analysis, lines)
@@ -1396,9 +1454,18 @@ local function scheduleGeminiAnalysis(analysis, lines, context, force)
 
     local signature = analysis.aiSignature or analysis.questionSig
     local cached = geminiCache[signature]
-    if not cached and lastGeminiSignature == signature and not force then return end
+    if not activeRequest or activeRequest.signature ~= signature then
+        activeRequest = {signature = signature, attempts = 0}
+    end
+    local requestState = activeRequest
+    if requestState.pending then return end
+    if not cached and not force and requestState.attempts > 0
+        and (not requestState.retryAt or os.clock() < requestState.retryAt) then return end
     if not cached then
-        lastGeminiSignature = signature
+        if force then requestState.attempts = 0 end
+        requestState.attempts = requestState.attempts + 1
+        requestState.pending = true
+        requestState.retryAt = nil
         geminiStateLabel.Text = "AI ANALYSIS: REQUESTING GEMINI..."
         geminiStateLabel.TextColor3 = C.amber
         footer.Text = "Gemini is evaluating the case facts and every detected answer choice."
@@ -1421,7 +1488,6 @@ local function scheduleGeminiAnalysis(analysis, lines, context, force)
         analysis.best = selected
         analysis.ai = true
         analysis.confidence = math.clamp(tonumber(result.confidence) or 0, 0, 100)
-        analysis.lead = analysis.confidence >= 90 and 6 or (analysis.confidence >= 85 and 4 or 0)
         analysis.aiEvidence = type(result.supportingFacts) == "table" and result.supportingFacts or {}
         analysis.aiUncertainty = tostring(result.uncertainty or "")
         analysis.reliable = result.needsManualReview ~= true and analysis.confidence >= 85 and #analysis.aiEvidence > 0
@@ -1451,14 +1517,22 @@ local function scheduleGeminiAnalysis(analysis, lines, context, force)
         for _, option in ipairs(analysis.options) do
             payloadOptions[#payloadOptions + 1] = {letter = option.letter, text = option.text}
         end
-        local ok, response = requestWorker("POST", "/analyze", {
+        local ok, response, status = requestWorker("POST", "/analyze", {
             mode = mode, prompt = analysis.prompt or "", context = context or "", options = payloadOptions
         })
+        if requestState ~= activeRequest or not state.useGemini or not state.running then return end
+        requestState.pending = false
+        -- A manual scan may have rebuilt the same question while the request was pending.
+        analysis = currentAnalysis
+        if not analysis or analysis.aiSignature ~= signature then return end
         if not ok then
-            if currentAnalysis == analysis then
-                setStatus("AI ERROR", C.red)
-                footer.Text = "Gemini unavailable: " .. tostring(response):sub(1, 140) .. "  Local fallback remains visible."
+            local transient = status == 0 or status == 408 or status == 429 or (status and status >= 500)
+            if transient and requestState.attempts < 3 then
+                local delay = status == 429 and 60 or 5 * requestState.attempts
+                requestState.retryAt = os.clock() + delay
             end
+            setStatus("AI ERROR", C.red)
+            footer.Text = "Gemini unavailable: " .. tostring(response):sub(1, 140) .. "  Local fallback remains visible."
             geminiStateLabel.Text = "AI REQUEST FAILED  /  " .. tostring(response):sub(1, 65)
             geminiStateLabel.TextColor3 = C.red
             return
@@ -1496,11 +1570,28 @@ end
 -- ============================================================
 -- SCANNING
 -- ============================================================
-local function runScan(force)
+runScan = function(force, localOnly)
     if not screen.Parent then return end
     if force then cacheDirty = true end
 
-    local entries = collectEntries()
+    local rebuilt = cacheDirty
+    local root, entries, options
+    for candidate, group in pairs(collectEntries()) do
+        local choices = detectOptions(group, candidate)
+        if #choices >= 2 then
+            if root then
+                lastTextSig = nil
+                renderEmpty({}, "Multiple case panels are visible. Select one by name in Settings.")
+                return
+            end
+            root, entries, options = candidate, group, choices
+        end
+    end
+    if not root then
+        lastTextSig = nil
+        renderEmpty({}, "Waiting for case choices. Set the case panel name in Settings if needed.")
+        return
+    end
     local texts = {}
     for index, entry in ipairs(entries) do
         texts[index] = entry.text
@@ -1508,11 +1599,12 @@ local function runScan(force)
     local textSig = table.concat(texts, "\n")
 
     -- Nothing changed on screen: only keep the pointer in place.
-    if not force and textSig == lastTextSig then
+    local retryDue = activeRequest and activeRequest.retryAt and os.clock() >= activeRequest.retryAt
+    if not force and not rebuilt and not retryDue and root == lastCaseRoot and textSig == lastTextSig then
         if currentAnalysis then updatePointer(currentAnalysis.best) end
         return
     end
-    lastTextSig = textSig
+    lastTextSig, lastCaseRoot = textSig, root
 
     local lines, seen = {}, {}
     for _, entry in ipairs(entries) do
@@ -1520,12 +1612,6 @@ local function runScan(force)
             seen[entry.text] = true
             lines[#lines + 1] = entry.text
         end
-    end
-
-    local options = detectOptions(entries)
-    if #options == 0 then
-        renderEmpty(lines)
-        return
     end
 
     local usedSet = {}
@@ -1545,7 +1631,8 @@ local function runScan(force)
     -- answer choices can require a different answer when the case record changes.
     analysis.aiSignature = analysis.questionSig .. "|CONTEXT|" .. tostring(context or "")
     renderAnalysis(analysis, lines)
-    scheduleGeminiAnalysis(analysis, lines, context, force)
+    if not localOnly then scheduleGeminiAnalysis(analysis, lines, context, force) end
+    if localOnly then lastTextSig = nil end
 end
 
 -- ============================================================
@@ -1565,7 +1652,7 @@ end
 
 local function attemptAutoAnswer()
     local analysis = currentAnalysis
-    if not state.autoAnswer or not analysis then return end
+    if not state.useGemini or not state.autoAnswer or not analysis then return end
     local autoSignature = analysis.aiSignature or analysis.questionSig
     if autoSignature == lastAutoSignature then return end
 
@@ -1578,9 +1665,9 @@ local function attemptAutoAnswer()
         footer.Text = "Auto Answer paused: Gemini marked this answer for manual review."
         return
     end
-    if analysis.confidence < state.minConfidence or analysis.lead < state.minLead then
-        footer.Text = string.format("Auto Answer waiting: %d%% match and %d pt lead are below your %d%% / %d pt limits.",
-            analysis.confidence, analysis.lead, state.minConfidence, state.minLead)
+    if analysis.confidence < state.minConfidence then
+        footer.Text = string.format("Auto Answer waiting: %d%% support is below your %d%% threshold.",
+            analysis.confidence, state.minConfidence)
         return
     end
 

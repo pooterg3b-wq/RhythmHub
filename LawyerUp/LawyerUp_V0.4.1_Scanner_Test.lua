@@ -1,5 +1,5 @@
 --!nolint UnknownGlobal
--- LawyerUp V0.4.1 | Gemini-powered case and trial answer assistant
+-- LawyerUp V0.4.2 | Gemini-powered case and trial answer assistant
 -- Preserves the uploaded V0.2 scanner, option parser, GUI, history, settings, and extension hooks.
 -- Sends detected text to a separate Cloudflare Worker; the Gemini API key remains server-side.
 -- Local heuristic ranking remains available as an offline fallback.
@@ -156,7 +156,7 @@ local state = {
     autoScan = true,
     showPointer = true,
     autoAnswer = false,
-    useGemini = true,
+    useGemini = false,
     geminiWorkerUrl = "",
     geminiToken = "",
     running = true,
@@ -282,7 +282,7 @@ watchCamera()
 
 frame(panel, 0, 0, 690, 3, C.cyan)
 label(panel, "LAWYER UP", 18, 10, 260, 27, 20, C.text, true)
-label(panel, "GEMINI CASE + TRIAL ASSISTANT  /  EXPERIMENTAL V0.4.1", 19, 36, 430, 15, 10, C.muted, true)
+label(panel, "CASE + TRIAL ASSISTANT  /  LOCAL TEST V0.4.2", 19, 36, 430, 15, 10, C.muted, true)
 local statusBadge = label(panel, "READY", 518, 16, 105, 20, 10, C.green, true)
 statusBadge.TextXAlignment = Enum.TextXAlignment.Right
 
@@ -661,7 +661,7 @@ connect(showToken.Activated, function()
     tokenBox.TextTransparency = tokenVisible and 0 or 1
     showToken.Text = tokenVisible and "HIDE" or "SHOW"
 end)
-local geminiStateLabel = label(geminiPage, "AI ANALYSIS: ON  /  WAITING FOR CONNECTION", 3, 190, 450, 20, 10, C.amber, true)
+local geminiStateLabel = label(geminiPage, "AI ANALYSIS: OFF  /  LOCAL TEST", 3, 190, 450, 20, 10, C.amber, true)
 local testGeminiButton = button(geminiPage, "TEST GEMINI CONNECTION", 3, 218, 205, 35, nil)
 testGeminiButton.BackgroundColor3 = C.cyanDark
 testGeminiButton.TextColor3 = C.cyan
@@ -692,7 +692,7 @@ connect(testGeminiButton.Activated, function()
         end
     end)
 end)
-local toggleGeminiButton = button(geminiPage, "TURN AI ANALYSIS OFF", 220, 218, 234, 35, nil)
+local toggleGeminiButton = button(geminiPage, "TURN AI ANALYSIS ON", 220, 218, 234, 35, nil)
 connect(toggleGeminiButton.Activated, function()
     state.useGemini = not state.useGemini
     toggleGeminiButton.Text = state.useGemini and "TURN AI ANALYSIS OFF" or "TURN AI ANALYSIS ON"
@@ -1023,38 +1023,93 @@ end
 -- Restrict answer parsing to the question column. Evidence A/B/C is never
 -- passed to the option parser for this layout.
 local function splitCaseLayout(entries)
-    local facts, evidence, turn, questions = nil, nil, nil, {}
+    local facts, evidence, turns = nil, nil, {}
+    local function normalized(text)
+        return cleanText(text:gsub("<[^>]+>", "")):lower()
+    end
     for _, entry in ipairs(entries) do
-        local lower = entry.text:lower()
+        local lower = normalized(entry.text)
         if lower == "statement of facts" then facts = entry end
         if lower == "evidence on file" then evidence = entry end
-        if lower == "your turn" then turn = entry end
-        if entry.text:find("?", 1, true) then questions[#questions + 1] = entry end
+        if lower:find("your turn", 1, true) then turns[#turns + 1] = entry end
     end
     local left = facts or evidence
     if not left then return nil, false end
-    local prompt, bestDistance
-    for _, q in ipairs(questions) do
-        if q.x > left.x + math.max(24, left.w * 0.25) then
-            if not turn or (q.y <= turn.y and math.abs(q.x - turn.x) <= math.max(100, q.w)) then
-                local distance = turn and (turn.y - q.y) or q.y
-                if not bestDistance or distance < bestDistance then
-                    prompt, bestDistance = q, distance
-                end
+    local right, notes, turn, firstChoice = {}, {}, nil, nil
+    local leftEdge = left.x + math.max(24, left.w * 0.25)
+    for _, entry in ipairs(entries) do
+        if entry.x > leftEdge then
+            right[#right + 1] = entry
+            local letter = parseBadge(entry.text) or parseMarked(entry.text)
+            if letter == "A" and (not firstChoice or entry.y < firstChoice.y) then
+                firstChoice = entry
             end
         end
     end
-    if not prompt then return nil, true end
+    for _, entry in ipairs(turns) do
+        if entry.x > leftEdge and (not firstChoice or entry.y < firstChoice.y) then
+            if not turn or entry.y > turn.y then turn = entry end
+        end
+    end
+    local anchor = turn or firstChoice
+    local candidates = {}
+    local starters = {"what", "which", "who", "when", "where", "why", "how",
+        "should", "does", "did", "is", "can", "would", "ask", "choose", "select",
+        "identify", "determine", "establish", "explain", "decide", "pick"}
+    for _, entry in ipairs(right) do
+        local lower = normalized(entry.text)
+        local first = lower:match("^(%a+)")
+        local cue = false
+        for _, word in ipairs(starters) do
+            if first == word then cue = true break end
+        end
+        local question = lower:find("?", 1, true) ~= nil
+        local before = not anchor or entry.y + entry.h * 0.5 <= anchor.y + math.max(8, anchor.h * 0.25)
+        local sameColumn = not anchor or math.abs(entry.x - anchor.x) <= math.max(100, entry.w, anchor.w)
+        if #lower >= 12 and not parseBadge(entry.text) and not parseMarked(entry.text)
+            and (question or cue) and before and sameColumn then
+            local score = (question and 60 or 0) + (cue and 35 or 0)
+            if anchor then
+                score = score + 25 - math.min(25, math.abs(anchor.y-entry.y-entry.h) / math.max(1, anchor.h * 3))
+            end
+            candidates[#candidates + 1] = {entry = entry, score = score}
+        end
+    end
+    table.sort(candidates, function(a,b)
+        if a.score == b.score then return a.entry.y < b.entry.y end
+        return a.score > b.score
+    end)
+    notes[#notes + 1] = "Question-column text objects: " .. #right
+    notes[#notes + 1] = "Question anchor: " .. (turn and "Your turn" or firstChoice and "Option A" or "not found")
+    notes[#notes + 1] = "Question candidates: " .. #candidates
+    for i = 1, math.min(5,#candidates) do
+        notes[#notes + 1] = string.format("Candidate %d: %s (%.0f)", i, candidates[i].entry.text, candidates[i].score)
+    end
+    local best = candidates[1]
+    local second = candidates[2]
+    if not best or (second and best.entry.text ~= second.entry.text and best.score-second.score < 8) then
+        if best then notes[#notes + 1] = "Question candidates ambiguous; no guess made." end
+        if anchor then
+            local nearby = {}
+            for _, entry in ipairs(right) do
+                if entry.y < anchor.y and #entry.text >= 4 then nearby[#nearby+1] = entry end
+            end
+            table.sort(nearby,function(a,b) return a.y>b.y end)
+            for i=1,math.min(8,#nearby) do notes[#notes+1]="Before anchor: "..nearby[i].text:sub(1,160) end
+        end
+        return nil, true, notes
+    end
+    local prompt = best.entry
     local boundary = (left.x + prompt.x) / 2
     local choices, context = {}, {}
     for _, entry in ipairs(entries) do
         if entry.x < boundary then
             context[#context + 1] = entry
-        elseif entry.y >= prompt.y + math.max(1, prompt.h * 0.5) then
+        elseif entry ~= prompt and entry.y >= prompt.y + math.max(1, prompt.h * 0.5) then
             choices[#choices + 1] = entry
         end
     end
-    return {prompt = prompt, choices = choices, context = context}, true
+    return {prompt = prompt, choices = choices, context = context}, true, notes
 end
 
 -- Handles badges and their text even when they are not close in the object tree.
@@ -1492,8 +1547,8 @@ local function renderAnalysis(analysis, lines)
         scoreText.Text = string.format("GEMINI AI SUPPORT ESTIMATE  /  %d%%  /  %s",
             analysis.confidence, analysis.reliable and "STRONG SUPPORT" or "MANUAL REVIEW")
     else
-        scoreText.Text = string.format("LOCAL FALLBACK  /  %d%%  /  LEAD %d PT%s",
-            analysis.confidence, analysis.lead, analysis.lead == 1 and "" or "S")
+        scoreText.Text = string.format("LOCAL HEURISTIC  /  SCORE %d  /  LEAD %d PT%s",
+            analysis.best.score, analysis.lead, analysis.lead == 1 and "" or "S")
     end
     explanation.Text = analysis.reason
 
@@ -1543,7 +1598,7 @@ local function renderAnalysis(analysis, lines)
     analysis.entry = lastEntry
 
     updatePointer(best)
-    setStatus(analysis.ai and "GEMINI AI" or "LOCAL", analysis.ai and C.green or C.muted)
+    setStatus(analysis.ai and "GEMINI AI" or (analysis.lead <= 1 and "UNCERTAIN" or "LOCAL"), analysis.ai and C.green or (analysis.lead <= 1 and C.amber or C.muted))
     if not state.autoAnswer then
         footer.Text = "Scan complete: option " .. best.letter .. " is the current recommendation."
     end
@@ -1692,14 +1747,16 @@ runScan = function(force, localOnly)
     local rebuilt = cacheDirty
     local root, entries, options, selectedPrompt
     local named, screens = collectEntries()
-    local diagnostics, recognized = {}, false
+    local diagnostics, recognized, promptFound = {}, false, false
     local candidates = casePanelName ~= "" and named or screens
     for candidate, group in pairs(candidates) do
-        local layout, looksLikeCase = splitCaseLayout(group)
+        local layout, looksLikeCase, layoutNotes = splitCaseLayout(group)
         if looksLikeCase then
             recognized = true
             diagnostics[#diagnostics + 1] = "Case container: " .. candidate.Name
+            for _, note in ipairs(layoutNotes or {}) do diagnostics[#diagnostics + 1] = note end
             if layout then
+                promptFound = true
                 diagnostics[#diagnostics + 1] = "Question: " .. layout.prompt.text
                 diagnostics[#diagnostics + 1] = "Question-column text objects: " .. #layout.choices
                 local choices = detectLayoutOptions(layout, candidate)
@@ -1743,7 +1800,7 @@ runScan = function(force, localOnly)
             textCount = textCount + #group
         end
         diagnostics[#diagnostics + 1] = string.format("Visible text objects: %d across %d candidate containers", textCount, screenCount)
-        renderEmpty(diagnostics, recognized and "Case found, but A/B/C could not be verified. See Case Reader."
+        renderEmpty(diagnostics, recognized and (promptFound and "Question found, but A/B/C could not be verified. See Case Reader." or "Case found, but question not verified. See Case Reader.")
             or "Case layout not found. See Case Reader for scan diagnostics.")
         return
     end
@@ -1777,6 +1834,11 @@ runScan = function(force, localOnly)
         end
     end
     local prompt = selectedPrompt or choosePrompt(lines, usedSet)
+    if prompt == "" then
+        lastTextSig = nil
+        renderEmpty(lines, "Question not verified. See Case Reader.")
+        return
+    end
     local context = buildContext(lines, usedSet, prompt)
     local analysis = rankOptions(prompt, context, options)
     if not analysis then
@@ -1867,7 +1929,7 @@ end)
 -- ============================================================
 selectTab("Dashboard")
 footer.Text = "Ready. Automatic scanning is ON; Auto Answer is disabled."
-print("[LawyerUp V0.4.1] Loaded. " .. keyName(CONFIG.menuKey) .. " toggles the menu. Gemini AI activates when configured; Auto Answer is disabled in this test build.")
+print("[LawyerUp V0.4.2] Loaded. " .. keyName(CONFIG.menuKey) .. " toggles the menu. Local mode by default; Auto Answer is disabled in this test build.")
 
 task.spawn(function()
     while state.running and screen.Parent do

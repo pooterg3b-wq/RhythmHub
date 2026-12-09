@@ -47,15 +47,15 @@ The Worker uses a bounded request body, an 18-second upstream timeout, a per-iso
 2. Open Lawyer Up and select the **Gemini AI** tab.
 3. Enter the deployed Worker's base URL, for example `https://your-worker-name.workers.dev`.
 4. Enter the value you configured as `LAWYERUP_TOKEN`.
-5. Press **TEST GEMINI CONNECTION**. The page should show `CONNECTED` and the configured model.
+5. Press **TEST GEMINI CONNECTION**. The page shows `CONNECTED` and the configured model when the Worker confirms a Gemini key is configured. Changing the Worker URL clears the session token, so enter the token after setting the URL.
 
 The access token is kept in the script session only. It is not saved to disk or committed to GitHub. The provider's `GEMINI_API_KEY` is never entered into Roblox.
 
 ## 3. Usage and safety
 
-The script's normal visible-text scanner still detects the question and answer choices. When a new prompt/context/choice combination is found, the script sends one analysis request to the Worker and then caches that result. If the Worker is offline, the existing local heuristic remains visible as a fallback.
+The scanner reads visible labels and buttons within a case or trial panel. It skips editable text boxes. Automatic detection recognizes Case or Trial alone or followed by Gui, Panel, Frame, UI, or Screen (case-insensitive). If the game uses a different name or shows multiple matching panels, enter the exact name of the dedicated case container in **Settings → Case panel name**. The scanner waits when it cannot identify a single panel with choices. When a new prompt/context/choice combination is found, the script sends one analysis request to the Worker and then caches that result. Automatic scanning retries temporary failures up to twice for the current question. A rate limit triggers a 60-second wait. The local suggestion remains visible during recovery.
 
-Auto Answer is OFF by default. Turn it on only after checking the recommendations in actual gameplay. Even a high model confidence score is only an estimate, not a guarantee of the game's intended answer. Ambiguous results are marked for manual review and cannot auto-click.
+Auto Answer is OFF by default. Turn it on only after checking the recommendations in actual gameplay. Even a high model confidence score is only an estimate, not a guarantee of the game's intended answer. Auto Answer requires Gemini to be enabled, a result with supporting facts that clears manual review, and confidence at or above the selected threshold (85–100%). Turning off AI discards pending results.
 
 The free Gemini API tier has usage and model limits. Google states that content submitted through the free tier may be used to improve its products; avoid sending personal, private, or confidential information. The Lawyer Up payload is intended for the fictional game's scenario text only.
 

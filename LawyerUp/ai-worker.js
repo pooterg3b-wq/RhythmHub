@@ -10,7 +10,7 @@ const MAX_PROMPT_CHARS = 1800;
 const MAX_CONTEXT_CHARS = 10000;
 const MAX_OPTION_CHARS = 700;
 const MAX_OPTIONS = 8;
-const REQUEST_TIMEOUT_MS = 18000;
+const REQUEST_TIMEOUT_MS = 60000;
 const REQUESTS_PER_MINUTE = 15;
 
 const json = (value, status = 200) => new Response(JSON.stringify(value), {
@@ -68,7 +68,11 @@ async function timedFetch(url, options, timeoutMs = REQUEST_TIMEOUT_MS) {
     const response = await fetch(url, { ...options, signal: controller.signal, redirect: "manual" });
     let data = null;
     try { data = await response.json(); } catch { /* Preserve HTTP status for the caller. */ }
+    if (controller.signal.aborted) throw new Error("Gemini request timed out");
     return { ok: response.ok, status: response.status, data, redirected: response.status >= 300 && response.status < 400 };
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error("Gemini request timed out");
+    throw error;
   } finally {
     clearTimeout(timer);
   }
@@ -246,7 +250,7 @@ export default {
         // Do not forward upstream response bodies: they may contain provider diagnostics.
         console.log(JSON.stringify({ stage: "gemini", http: upstream.status, ms: Date.now() - started }));
         const status = upstream.status === 429 ? 429 : (upstream.status >= 500 ? 503 : 502);
-        return json({ error: "Gemini request failed", upstreamStatus: upstream.status, retryable: status === 429 || status === 503 }, status);
+        return json({ error: "Gemini HTTP " + upstream.status, upstreamStatus: upstream.status, retryable: status === 429 || status === 503 }, status);
       }
       const result = parseModelResult(upstream.data, allowedLetters);
       const ms = Date.now() - started;
@@ -255,7 +259,8 @@ export default {
     } catch (error) {
       const message = clean(error?.message, 180) || "Gemini analysis failed";
       console.log(JSON.stringify({ stage: "analysis", model, error: message, ms: Date.now() - started }));
-      return json({ error: message, retryable: /timed out|abort|temporar/i.test(message) }, 502);
+      const timedOut = message === "Gemini request timed out";
+      return json({ error: timedOut ? "Gemini timed out after 60 seconds" : message, retryable: timedOut || /abort|temporar/i.test(message) }, timedOut ? 504 : 502);
     }
   },
 };

@@ -145,13 +145,43 @@ local function evaluate(b)
  end
  return b.side*value
 end
+-- Extend leaf evaluations through captures and check evasions.
+local function tactical(b,a,z,ply,tick,left)
+ tick()
+ local danger=check(b,b.side)
+ local stand=evaluate(b)
+ local value=danger and -1000000 or stand
+ local any=false
+ for _,m in ipairs(moves(b)) do
+  local capture=m.priority>0 or (m.j==b.ep and b[m.i]:lower()=="p")
+  if not any or danger or capture then
+   local n=play(b,m)
+   if not check(n,b.side) then
+    any=true
+    if left==0 then return stand end
+    if not danger then
+     if stand>=z then return stand end
+     a=math.max(a,stand)
+    end
+    if danger or capture then
+     local v=-tactical(n,-z,-a,ply+1,tick,left-1)
+     value=math.max(value,v)
+     a=math.max(a,v)
+     if a>=z then break end
+    end
+   end
+  end
+ end
+ if not any then return danger and -100000+ply or 0 end
+ return value
+end
 local function search(b,depth,a,z,ply,tick)
+ if depth==0 then return tactical(b,a,z,ply,tick,2) end
  tick()
  local best,move=-1000000,nil
  for _,m in ipairs(moves(b)) do
   local n=play(b,m)
   if not check(n,b.side) then
-   if depth==0 then return evaluate(b) end
    local s=-search(n,depth-1,-z,-a,ply+1,tick)
    if s>best then best,move=s,m end
    a=math.max(a,s)
@@ -317,10 +347,19 @@ local function advance(b,target)
  end
  return found
 end
-local function spriteBoard(root,flipped)
+local function visible(root)
+ local n=root
+ while n do
+  if n:IsA("GuiObject") and not n.Visible then return false end
+  if n:IsA("ScreenGui") and not n.Enabled then return false end
+  n=n.Parent
+ end
+ return true
+end
+local function spriteBoard(root,flipped,known)
  local size,origin=root.AbsoluteSize,root.AbsolutePosition
  if size.X<64 or size.Y<64 then return nil end
- local grid={}
+ local grid,counts,items={},{},{}
  for _,obj in ipairs(root:GetDescendants()) do
   if (obj:IsA("ImageLabel") or obj:IsA("ImageButton")) and obj.Visible and obj.Image~="" and obj.ImageTransparency<0.95 then
    local node=obj.Parent
@@ -333,13 +372,24 @@ local function spriteBoard(root,flipped)
      local f,r=math.floor(x),7-math.floor(y)
      if flipped then f,r=7-f,7-r end
      local idx=r*16+f
-     if grid[idx] then return nil end
-     grid[idx]=table.concat({obj.Image,tostring(obj.ImageRectOffset),tostring(obj.ImageRectSize),tostring(obj.ImageColor3)},"|")
+     local id=table.concat({obj.Image,tostring(obj.ImageRectOffset),tostring(obj.ImageRectSize),tostring(obj.ImageColor3)},"|")
+     counts[id]=(counts[id] or 0)+1
+     items[#items+1]={idx,id}
     end
    end
   end
  end
- return grid
+ local count=0
+ for _,entry in ipairs(items) do
+  local idx,id=entry[1],entry[2]
+  -- Ignore tiled backgrounds and transient highlights after calibration.
+  if (known and known[id]) or (not known and counts[id]<=8) then
+   if grid[idx] then return nil,count end
+   grid[idx]=id
+   count=count+1
+  end
+ end
+ return grid,count
 end
 local function learn(grid)
  local b=parse(initial)
@@ -370,12 +420,14 @@ local link=owner and owner:FindFirstChild("Board")
 if link and not link:IsA("ObjectValue") then link=nil end
 if link then frame=link.Value end
 if frame and not frame:IsA("GuiObject") then frame=nil end
+local pinned=link~=nil or (frame and (frame:GetAttribute("FEN")~=nil or frame:GetAttribute("FunkBoard")==true))
 local mode=1
-local function flipped()
- local attr=frame:GetAttribute("Flipped")
+local function flipped(root)
+ root=root or frame
+ local attr=root:GetAttribute("Flipped")
  if attr~=nil then return attr end
  if mode~=1 then return mode==3 end
- return frame:GetAttribute("MyColor")=="b"
+ return root:GetAttribute("MyColor")=="b"
 end
 local function project(name)
  if not frame or not frame:IsDescendantOf(game) then return nil end
@@ -421,7 +473,7 @@ local function text(parent,name,x,y,w,h,size,color,button)
 end
 local panel=box(ui,16,22,292,354,ink)
 make("UIStroke",panel,{Color=rgb(61,76,94),Thickness=1})
-local header=text(panel,"Rhythm Hub",16,0,178,46,18,mint)
+local header=text(panel,"Rhythm Hub V2",16,0,178,46,18,mint)
 header.Active=true
 local minimize=text(panel,"-",210,8,30,30,20,dim,true)
 local close=text(panel,"X",246,8,30,30,14,dim,true)
@@ -469,7 +521,7 @@ local function refresh()
   return
  end
  if not frame then
-  status.Text="Board not connected"
+  status.Text="Searching for chessboard"
   best.Text="Waiting for board"
   return
  end
@@ -560,7 +612,7 @@ local function bindBoard(target)
   local flip=flipped()
   if orientation~=nil and orientation~=flip then reset() end
   orientation=flip
-  local grid=spriteBoard(frame,flip)
+  local grid,count=spriteBoard(frame,flip,labels)
   if grid and not labels then labels=learn(grid) end
   local cells={}
   local readable=grid and labels
@@ -585,11 +637,40 @@ local function bindBoard(target)
    inferred=fenOf(position)
   else
    inferred=nil
-   reason=labels and "Waiting for legal position" or "Waiting for starting board"
+   reason=labels and "Waiting for legal position" or ("Board: "..tostring(count or 0).."/32 starting pieces")
   end
   refresh()
  end
  watch(game:GetService("RunService").Heartbeat,scan)
+end
+-- Search visible player UI only while unbound. Prefer explicit game data.
+local function discover()
+ local candidates={}
+ for _,obj in ipairs(playerGui:GetDescendants()) do
+  if obj:IsA("GuiObject") then
+   local size=obj.AbsoluteSize
+   if size.X>=96 and math.abs(size.X-size.Y)<=size.X*.07 and visible(obj) then
+    local fen=obj:GetAttribute("FEN")
+    if obj:GetAttribute("FunkBoard")==true or (type(fen)=="string" and pcall(parse,fen)) then
+     return obj
+    end
+    if not obj:IsA("TextLabel") and not obj:IsA("TextButton") then
+     candidates[#candidates+1]=obj
+    end
+   end
+  end
+ end
+ table.sort(candidates,function(a,b) return a.AbsoluteSize.X>b.AbsoluteSize.X end)
+ for _,root in ipairs(candidates) do
+  local grid,count=spriteBoard(root,flipped(root))
+  if grid and count==32 and learn(grid) then return root end
+ end
+end
+local function discoverIfNeeded()
+ if pinned then return end
+ if frame and frame:IsDescendantOf(playerGui) and visible(frame) and (labels or frame:GetAttribute("FEN") or frame:GetAttribute("FunkBoard")) then return end
+ local found=discover()
+ if found~=frame then bindBoard(found) end
 end
 if link then listen(link:GetPropertyChangedSignal("Value"),function() bindBoard(link.Value) end) end
 local function dispose()
@@ -601,4 +682,15 @@ ui.Destroying:Connect(dispose)
 if owner then owner.Destroying:Connect(function() ui:Destroy() end) end
 paint()
 bindBoard(frame)
+if not pinned then
+ local poll=0
+ listen(game:GetService("RunService").Heartbeat,function(dt)
+  poll=poll+dt
+  if poll>=.8 then
+   poll=0
+   discoverIfNeeded()
+  end
+ end)
+ discoverIfNeeded()
+end
 print("Funk Arrow loaded: "..status.Text)

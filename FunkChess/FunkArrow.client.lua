@@ -266,9 +266,11 @@ end
 
 -- Board contract: FEN string, MyColor ("w" or "b"), optional Flipped boolean.
 if not game then return Hint end
-local frame=script.Parent
+local owner=script
+local frame=owner and owner.Parent
+if frame and not frame:IsA("GuiObject") then frame=nil end
 local function project(name)
- if not frame:IsDescendantOf(game) then return nil end
+ if not frame or not frame:IsDescendantOf(game) then return nil end
  local node=frame
  while node do
   if node:IsA("GuiObject") and not node.Visible then return nil end
@@ -339,16 +341,21 @@ local colors={{"Mint",mint},{"Sky",rgb(88,193,255)},{"Gold",rgb(255,203,72)},{"R
 local update,cleanup,recolor=Hint.attach(project,depth,function(msg) best.Text=msg end)
 local function refresh()
  update(nil,depth)
- local fen=frame:GetAttribute("FEN")
- local who=mode==2 and "w" or "b"
- if mode==1 then who=frame:GetAttribute("MyColor") end
  power.Text=enabled and "On" or "Off"
  power.TextColor3=enabled and mint or dim
  side.Text=names[mode]
  level.Text=depth.." ply"
  status.TextColor3=dim
  best.Text=enabled and "Waiting" or "Paused"
- if not frame:IsA("GuiObject") or not fen or fen=="" then status.Text="Searching for board data" return end
+ if not frame then
+  status.Text="Board not connected"
+  best.Text="Waiting for board"
+  return
+ end
+ local fen=frame:GetAttribute("FEN")
+ local who=mode==2 and "w" or "b"
+ if mode==1 then who=frame:GetAttribute("MyColor") end
+ if not fen or fen=="" then status.Text="Searching for board data" return end
  local ok,pos=pcall(parse,fen)
  if not ok then status.Text="Invalid board position" return end
  if who~="w" and who~="b" then status.Text="Select White or Black" return end
@@ -403,12 +410,15 @@ listen(input.InputBegan,function(ev,processed)
  if not processed and ev.KeyCode==Enum.KeyCode.RightShift and not input:GetFocusedTextBox() then toggle() end
 end)
 listen(ui:GetPropertyChangedSignal("AbsoluteSize"),fit)
-listen(frame:GetAttributeChangedSignal("FEN"),refresh)
-listen(frame:GetAttributeChangedSignal("MyColor"),refresh)
-script.Destroying:Connect(function()
+if frame then
+ listen(frame:GetAttributeChangedSignal("FEN"),refresh)
+ listen(frame:GetAttributeChangedSignal("MyColor"),refresh)
+end
+local function dispose()
  for _,c in ipairs(connections) do c:Disconnect() end
  cleanup()
- ui:Destroy()
-end)
+end
+ui.Destroying:Connect(dispose)
+if owner then owner.Destroying:Connect(function() ui:Destroy() end) end
 paint()
 refresh()

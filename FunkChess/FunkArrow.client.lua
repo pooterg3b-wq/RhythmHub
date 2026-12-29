@@ -173,6 +173,7 @@ function Hint.best(fen,depth,tick)
  assert(depth>=1 and depth<=4 and depth%1==0)
  local _,m=search(parse(fen),depth,-1000000,1000000,0,tick or function() end)
  if m then return sq(m.i),sq(m.j),m.promo end
+ return nil
 end
 function Hint.perft(fen,d)
  local function count(b,k)
@@ -192,7 +193,7 @@ function Hint.attach(project,depth,report)
  gui.Name="FunkHint"
  gui.IgnoreGuiInset=true
  gui.ResetOnSpawn=false
- gui.DisplayOrder=30
+ gui.DisplayOrder=500
  gui.Parent=game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
  local function bar()
   local f=Instance.new("Frame")
@@ -222,7 +223,7 @@ function Hint.attach(project,depth,report)
  local connection=game:GetService("RunService").RenderStepped:Connect(function()
   if not from then return end
   local a,b=project(from),project(to)
-  if not a or not b or (b-a).Magnitude<8 then gui.Enabled=false return end
+  if not a or not b or (b-a).Magnitude<8 then gui.Enabled=false; return end
   local u=(b-a).Unit
   local h=math.min(22,(b-a).Magnitude*.35)
   local v=Vector2.new(-u.Y,u.X)*h*.58
@@ -254,18 +255,32 @@ function Hint.attach(project,depth,report)
     end
    end)
    if id~=version then return end
-   if not ok then if report then report("Search failed") end warn(x) return end
+   if not ok then
+    if report then report("Search failed") end
+    warn(x)
+    return
+   end
    from,to,promotion=x,y,p
    if report then report(x and (x.."  ->  "..y..(p and " = "..p:upper() or "")) or "No legal moves") end
   end)
  end
- return update,function() update(nil) connection:Disconnect() gui:Destroy() end,function(color)
+ return update,function()
+  update(nil)
+  connection:Disconnect()
+  gui:Destroy()
+ end,function(color)
   for _,barPart in ipairs({shaft,left,right}) do barPart.BackgroundColor3=color end
  end
 end
 
 -- Board contract: FEN string, MyColor ("w" or "b"), optional Flipped boolean.
 if not game then return Hint end
+local player=game:GetService("Players").LocalPlayer
+if not player then
+ error("Funk Arrow needs a LocalScript running on the player client during Play.")
+end
+local playerGui=player:WaitForChild("PlayerGui",15)
+if not playerGui then error("Funk Arrow could not find PlayerGui.") end
 local owner=script
 local frame=owner and owner.Parent
 if frame and not frame:IsA("GuiObject") then frame=nil end
@@ -293,8 +308,8 @@ local function make(kind,parent,props)
 end
 local rgb=Color3.fromRGB
 local mint,dim,ink=rgb(89,255,175),rgb(170,183,206),rgb(17,22,34)
-local ui=make("ScreenGui",game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui"),{
- Name="RhythmHubChess",DisplayOrder=51,ResetOnSpawn=false})
+local ui=make("ScreenGui",playerGui,{
+ Name="RhythmHubChess",Enabled=true,DisplayOrder=501,ResetOnSpawn=false})
 local function round(obj,r)
  make("UICorner",obj,{CornerRadius=UDim.new(0,r)})
  return obj
@@ -338,7 +353,15 @@ text(body,"Right Shift   /   Show or hide panel",16,276,266,22,12,dim)
 local enabled,depth,mode,index=true,3,1,1
 local names={"Auto","White","Black"}
 local colors={{"Mint",mint},{"Sky",rgb(88,193,255)},{"Gold",rgb(255,203,72)},{"Rose",rgb(255,112,148)}}
-local update,cleanup,recolor=Hint.attach(project,depth,function(msg) best.Text=msg end)
+panel.Visible=true
+status.Text="Starting engine..."
+local attached,update,cleanup,recolor=pcall(Hint.attach,project,3,function(msg) best.Text=msg end)
+if not attached then
+ warn("Funk Arrow: "..tostring(update))
+ update=function() end
+ cleanup=function() end
+ recolor=function() end
+end
 local function refresh()
  update(nil,depth)
  power.Text=enabled and "On" or "Off"
@@ -347,6 +370,10 @@ local function refresh()
  level.Text=depth.." ply"
  status.TextColor3=dim
  best.Text=enabled and "Waiting" or "Paused"
+ if not attached then
+  status.Text="Overlay failed - check Output"
+  return
+ end
  if not frame then
   status.Text="Board not connected"
   best.Text="Waiting for board"
@@ -355,14 +382,14 @@ local function refresh()
  local fen=frame:GetAttribute("FEN")
  local who=mode==2 and "w" or "b"
  if mode==1 then who=frame:GetAttribute("MyColor") end
- if not fen or fen=="" then status.Text="Searching for board data" return end
+ if not fen or fen=="" then status.Text="Searching for board data"; return end
  local ok,pos=pcall(parse,fen)
- if not ok then status.Text="Invalid board position" return end
- if who~="w" and who~="b" then status.Text="Select White or Black" return end
+ if not ok then status.Text="Invalid board position"; return end
+ if who~="w" and who~="b" then status.Text="Select White or Black"; return end
  status.TextColor3=mint
  status.Text="Connected   /   "..(pos.side==1 and "White" or "Black").." to move"
  if not enabled then return end
- if pos.side~=(who=="w" and 1 or -1) then best.Text="Opponent's turn" return end
+ if pos.side~=(who=="w" and 1 or -1) then best.Text="Opponent's turn"; return end
  best.Text="Thinking..."
  update(fen,depth)
 end
@@ -371,10 +398,10 @@ local function paint()
  tint.TextColor3=colors[index][2]
  recolor(colors[index][2])
 end
-power.Activated:Connect(function() enabled=not enabled refresh() end)
-side.Activated:Connect(function() mode=mode%3+1 refresh() end)
-level.Activated:Connect(function() depth=depth%4+1 refresh() end)
-tint.Activated:Connect(function() index=index%#colors+1 paint() end)
+power.Activated:Connect(function() enabled=not enabled; refresh() end)
+side.Activated:Connect(function() mode=mode%3+1; refresh() end)
+level.Activated:Connect(function() depth=depth%4+1; refresh() end)
+tint.Activated:Connect(function() index=index%#colors+1; paint() end)
 local function toggle()
  panel.Visible=not panel.Visible
  open.Visible=not panel.Visible
@@ -406,8 +433,8 @@ listen(input.InputChanged,function(ev)
  end
 end)
 listen(input.InputEnded,function(ev) if ev==drag then drag=nil end end)
-listen(input.InputBegan,function(ev,processed)
- if not processed and ev.KeyCode==Enum.KeyCode.RightShift and not input:GetFocusedTextBox() then toggle() end
+listen(input.InputBegan,function(ev)
+ if ev.KeyCode==Enum.KeyCode.RightShift and not input:GetFocusedTextBox() then toggle() end
 end)
 listen(ui:GetPropertyChangedSignal("AbsoluteSize"),fit)
 if frame then
@@ -422,3 +449,4 @@ ui.Destroying:Connect(dispose)
 if owner then owner.Destroying:Connect(function() ui:Destroy() end) end
 paint()
 refresh()
+print("Funk Arrow loaded: "..status.Text)

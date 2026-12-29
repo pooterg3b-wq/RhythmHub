@@ -646,6 +646,7 @@ end
 -- Search visible player UI only while unbound. Prefer explicit game data.
 local function discover()
  local candidates={}
+ local most,overlap=0,false
  for _,obj in ipairs(playerGui:GetDescendants()) do
   if obj:IsA("GuiObject") then
    local size=obj.AbsoluteSize
@@ -664,13 +665,21 @@ local function discover()
  for _,root in ipairs(candidates) do
   local grid,count=spriteBoard(root,flipped(root))
   if grid and count==32 and learn(grid) then return root end
+  if not grid then overlap=true end
+  most=math.max(most,count or 0)
  end
+ if #candidates==0 then return nil,"No visible square board" end
+ if most==32 then return nil,"32 images / layout mismatch" end
+ if overlap then return nil,"Overlapping board images" end
+ if most==0 then return nil,"No matching piece images" end
+ return nil,"Unmatched images: "..tostring(most)
 end
 local function discoverIfNeeded()
  if pinned then return end
  if frame and frame:IsDescendantOf(playerGui) and visible(frame) and (labels or frame:GetAttribute("FEN") or frame:GetAttribute("FunkBoard")) then return end
- local found=discover()
+ local found,reasonText=discover()
  if found~=frame then bindBoard(found) end
+ if not found and reasonText then status.Text=reasonText end
 end
 if link then listen(link:GetPropertyChangedSignal("Value"),function() bindBoard(link.Value) end) end
 local function dispose()

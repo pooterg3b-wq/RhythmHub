@@ -273,6 +273,87 @@ function Hint.attach(project,depth,report)
  end
 end
 
+-- Learn the twelve sprite identities only from a standard opening position.
+local initial="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"
+local function placement(b)
+ local rows={}
+ for r=7,0,-1 do
+  local row,empty="",0
+  for f=0,7 do
+   local p=b[r*16+f]
+   if p then
+    if empty>0 then row=row..empty; empty=0 end
+    row=row..p
+   else empty=empty+1 end
+  end
+  rows[#rows+1]=empty>0 and row..empty or row
+ end
+ return table.concat(rows,"/")
+end
+local function fenOf(b)
+ local rights=b.rights:gsub("-","")
+ return placement(b)..(b.side==1 and " w " or " b ")..(rights=="" and "-" or rights).." "..(b.ep==-1 and "-" or sq(b.ep))
+end
+local function advance(b,target)
+ if target==placement(b) then return b end
+ if target==initial:match("^%S+") then return parse(initial) end
+ local children={}
+ for _,m in ipairs(moves(b)) do
+  local n=play(b,m)
+  if not check(n,b.side) then
+   if placement(n)==target then return n end
+   children[#children+1]=n
+  end
+ end
+ local found
+ for _,n in ipairs(children) do
+  for _,m in ipairs(moves(n)) do
+   local p=play(n,m)
+   if not check(p,n.side) and placement(p)==target then
+    if found then return nil end
+    found=p
+   end
+  end
+ end
+ return found
+end
+local function spriteBoard(root,flipped)
+ local size,origin=root.AbsoluteSize,root.AbsolutePosition
+ if size.X<64 or size.Y<64 then return nil end
+ local grid={}
+ for _,obj in ipairs(root:GetDescendants()) do
+  if (obj:IsA("ImageLabel") or obj:IsA("ImageButton")) and obj.Visible and obj.Image~="" and obj.ImageTransparency<0.95 then
+   local node=obj.Parent
+   while node and node~=root and (not node:IsA("GuiObject") or node.Visible) do node=node.Parent end
+   local w,h=obj.AbsoluteSize.X*8/size.X,obj.AbsoluteSize.Y*8/size.Y
+   if node==root and w>=.32 and h>=.32 and w<=1.3 and h<=1.3 then
+    local x=(obj.AbsolutePosition.X-origin.X)*8/size.X+w/2
+    local y=(obj.AbsolutePosition.Y-origin.Y)*8/size.Y+h/2
+    if x>=0 and y>=0 and x<8 and y<8 then
+     local f,r=math.floor(x),7-math.floor(y)
+     if flipped then f,r=7-f,7-r end
+     local idx=r*16+f
+     if grid[idx] then return nil end
+     grid[idx]=table.concat({obj.Image,tostring(obj.ImageRectOffset),tostring(obj.ImageRectSize),tostring(obj.ImageColor3)},"|")
+    end
+   end
+  end
+ end
+ return grid
+end
+local function learn(grid)
+ local b=parse(initial)
+ local labels,ids={},{}
+ for i=0,119 do
+  local id,p=grid[i],b[i]
+  if p and id then
+   if (labels[id] and labels[id]~=p) or (ids[p] and ids[p]~=id) then return nil end
+   labels[id],ids[p]=p,id
+  elseif p or id then return nil end
+ end
+ return labels
+end
+
 -- Board contract: FEN string, MyColor ("w" or "b"), optional Flipped boolean.
 if not game then return Hint end
 local player=game:GetService("Players").LocalPlayer
@@ -284,6 +365,18 @@ if not playerGui then error("Funk Arrow could not find PlayerGui.") end
 local owner=script
 local frame=owner and owner.Parent
 if frame and not frame:IsA("GuiObject") then frame=nil end
+-- Optional explicit board reference for a LocalScript in StarterPlayerScripts.
+local link=owner and owner:FindFirstChild("Board")
+if link and not link:IsA("ObjectValue") then link=nil end
+if link then frame=link.Value end
+if frame and not frame:IsA("GuiObject") then frame=nil end
+local mode=1
+local function flipped()
+ local attr=frame:GetAttribute("Flipped")
+ if attr~=nil then return attr end
+ if mode~=1 then return mode==3 end
+ return frame:GetAttribute("MyColor")=="b"
+end
 local function project(name)
  if not frame or not frame:IsDescendantOf(game) then return nil end
  local node=frame
@@ -293,8 +386,7 @@ local function project(name)
   node=node.Parent
  end
  local x,y=name:byte(1)-97,8-tonumber(name:sub(2))
- local flip=frame:GetAttribute("Flipped")
- if flip==nil then flip=frame:GetAttribute("MyColor")=="b" end
+ local flip=flipped()
  if flip then x,y=7-x,7-y end
  local size=frame.AbsoluteSize
  return frame.AbsolutePosition+Vector2.new((x+.5)*size.X/8,(y+.5)*size.Y/8)
@@ -350,7 +442,7 @@ local side=row("Playing as",1)
 local tint=row("Arrow color",2)
 local level=row("Search depth",3)
 text(body,"Right Shift   /   Show or hide panel",16,276,266,22,12,dim)
-local enabled,depth,mode,index=true,3,1,1
+local enabled,depth,index=true,3,1
 local names={"Auto","White","Black"}
 local colors={{"Mint",mint},{"Sky",rgb(88,193,255)},{"Gold",rgb(255,203,72)},{"Rose",rgb(255,112,148)}}
 panel.Visible=true
@@ -362,6 +454,8 @@ if not attached then
  cleanup=function() end
  recolor=function() end
 end
+local inferred,labels,position,previous,processedBoard,orientation
+local reason="Waiting for starting board"
 local function refresh()
  update(nil,depth)
  power.Text=enabled and "On" or "Off"
@@ -380,9 +474,10 @@ local function refresh()
   return
  end
  local fen=frame:GetAttribute("FEN")
+ if not fen or fen=="" then fen=inferred end
  local who=mode==2 and "w" or "b"
- if mode==1 then who=frame:GetAttribute("MyColor") end
- if not fen or fen=="" then status.Text="Searching for board data"; return end
+ if mode==1 then who=frame:GetAttribute("MyColor") or (flipped() and "b" or "w") end
+ if not fen or fen=="" then status.Text=reason; return end
  local ok,pos=pcall(parse,fen)
  if not ok then status.Text="Invalid board position"; return end
  if who~="w" and who~="b" then status.Text="Select White or Black"; return end
@@ -437,16 +532,73 @@ listen(input.InputBegan,function(ev)
  if ev.KeyCode==Enum.KeyCode.RightShift and not input:GetFocusedTextBox() then toggle() end
 end)
 listen(ui:GetPropertyChangedSignal("AbsoluteSize"),fit)
-if frame then
- listen(frame:GetAttributeChangedSignal("FEN"),refresh)
- listen(frame:GetAttributeChangedSignal("MyColor"),refresh)
+local boardConnections={}
+local function bindBoard(target)
+ for _,connection in ipairs(boardConnections) do connection:Disconnect() end
+ boardConnections={}
+ frame=target and target:IsA("GuiObject") and target or nil
+ local function watch(signal,fn)
+  boardConnections[#boardConnections+1]=signal:Connect(fn)
+ end
+ local function reset()
+  inferred,labels,position,previous,processedBoard,orientation=nil,nil,nil,nil,nil,nil
+  reason="Waiting for starting board"
+  refresh()
+ end
+ reset()
+ if not frame then return end
+ watch(frame:GetAttributeChangedSignal("FEN"),reset)
+ watch(frame:GetAttributeChangedSignal("MyColor"),reset)
+ watch(frame:GetAttributeChangedSignal("Flipped"),reset)
+ local elapsed=0
+ local function scan(dt)
+  elapsed=elapsed+dt
+  if elapsed<.15 then return end
+  elapsed=0
+  local direct=frame:GetAttribute("FEN")
+  if direct and direct~="" then return end
+  local flip=flipped()
+  if orientation~=nil and orientation~=flip then reset() end
+  orientation=flip
+  local grid=spriteBoard(frame,flip)
+  if grid and not labels then labels=learn(grid) end
+  local cells={}
+  local readable=grid and labels
+  if readable then
+   for i,id in pairs(grid) do
+    if not labels[id] then readable=false; break end
+    cells[i]=labels[id]
+   end
+  end
+  local token=readable and placement(cells) or "?"
+  if token~=previous then
+   previous,processedBoard=token,nil
+   if inferred then inferred=nil; reason="Reading board..."; refresh() end
+   return
+  end
+  if token==processedBoard then return end
+  processedBoard=token
+  local nextBoard
+  if readable then nextBoard=advance(position or parse(initial),token) end
+  if nextBoard then
+   position=nextBoard
+   inferred=fenOf(position)
+  else
+   inferred=nil
+   reason=labels and "Waiting for legal position" or "Waiting for starting board"
+  end
+  refresh()
+ end
+ watch(game:GetService("RunService").Heartbeat,scan)
 end
+if link then listen(link:GetPropertyChangedSignal("Value"),function() bindBoard(link.Value) end) end
 local function dispose()
+ for _,connection in ipairs(boardConnections) do connection:Disconnect() end
  for _,c in ipairs(connections) do c:Disconnect() end
  cleanup()
 end
 ui.Destroying:Connect(dispose)
 if owner then owner.Destroying:Connect(function() ui:Destroy() end) end
 paint()
-refresh()
+bindBoard(frame)
 print("Funk Arrow loaded: "..status.Text)

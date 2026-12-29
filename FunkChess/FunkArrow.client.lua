@@ -187,7 +187,7 @@ function Hint.perft(fen,d)
  return count(parse(fen),d)
 end
 -- project(square) returns a viewport Vector2 or nil. update(nil) hides the hint.
-function Hint.attach(project,depth)
+function Hint.attach(project,depth,report)
  local gui=Instance.new("ScreenGui")
  gui.Name="FunkHint"
  gui.IgnoreGuiInset=true
@@ -237,7 +237,8 @@ function Hint.attach(project,depth)
   end
   gui.Enabled=true
  end)
- local function update(fen)
+ local function update(fen,newDepth)
+  depth=newDepth or depth
   version=version+1
   local id=version
   from=nil
@@ -253,11 +254,14 @@ function Hint.attach(project,depth)
     end
    end)
    if id~=version then return end
-   if not ok then warn(x) return end
+   if not ok then if report then report("Search failed") end warn(x) return end
    from,to,promotion=x,y,p
+   if report then report(x and (x.."  ->  "..y..(p and " = "..p:upper() or "")) or "No legal moves") end
   end)
  end
- return update,function() update(nil) connection:Disconnect() gui:Destroy() end
+ return update,function() update(nil) connection:Disconnect() gui:Destroy() end,function(color)
+  for _,barPart in ipairs({shaft,left,right}) do barPart.BackgroundColor3=color end
+ end
 end
 
 -- Board contract: FEN string, MyColor ("w" or "b"), optional Flipped boolean.
@@ -278,16 +282,133 @@ local function project(name)
  local size=frame.AbsoluteSize
  return frame.AbsolutePosition+Vector2.new((x+.5)*size.X/8,(y+.5)*size.Y/8)
 end
-local update,cleanup=Hint.attach(project,3)
-local function refresh()
- local fen=frame:GetAttribute("FEN")
- local side=frame:GetAttribute("MyColor")
- if type(fen)=="string" and (side=="w" or side=="b") and fen:match("^%S+ ([wb]) ")==side then
-  update(fen)
- else update(nil) end
+local input=game:GetService("UserInputService")
+local function make(kind,parent,props)
+ local obj=Instance.new(kind)
+ for k,v in pairs(props) do obj[k]=v end
+ obj.Parent=parent
+ return obj
 end
-frame:GetAttributeChangedSignal("FEN"):Connect(refresh)
-frame:GetAttributeChangedSignal("MyColor"):Connect(refresh)
-script.Destroying:Connect(cleanup)
+local rgb=Color3.fromRGB
+local mint,dim,ink=rgb(89,255,175),rgb(170,183,206),rgb(17,22,34)
+local ui=make("ScreenGui",game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui"),{
+ Name="RhythmHubChess",DisplayOrder=51,ResetOnSpawn=false})
+local function round(obj,r)
+ make("UICorner",obj,{CornerRadius=UDim.new(0,r)})
+ return obj
+end
+local function box(parent,x,y,w,h,color)
+ return round(make("Frame",parent,{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),
+ BackgroundColor3=color,BorderSizePixel=0}),10)
+end
+local function text(parent,name,x,y,w,h,size,color,button)
+ local t=make(button and "TextButton" or "TextLabel",parent,{
+ Name=name,Text=name,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),
+ TextColor3=color,TextSize=size,Font=Enum.Font.GothamMedium,
+ TextXAlignment=button and Enum.TextXAlignment.Center or Enum.TextXAlignment.Left,
+ BackgroundColor3=rgb(39,48,67),BackgroundTransparency=button and 0 or 1,BorderSizePixel=0})
+ if button then round(t,7) end
+ return t
+end
+local panel=box(ui,16,22,292,354,ink)
+make("UIStroke",panel,{Color=rgb(61,76,94),Thickness=1})
+local header=text(panel,"Rhythm Hub",16,0,178,46,18,mint)
+header.Active=true
+local minimize=text(panel,"-",210,8,30,30,20,dim,true)
+local close=text(panel,"X",246,8,30,30,14,dim,true)
+local open=text(ui,"Rhythm Hub",16,22,118,36,14,mint,true)
+open.Visible=false
+local body=box(panel,0,46,292,308,ink)
+local status=text(body,"Searching for board",16,0,264,24,13,dim)
+local card=box(body,14,31,264,66,rgb(24,43,47))
+text(card,"FUNK CHESS    /    BEST MOVE",12,4,238,21,11,mint)
+local best=text(card,"Waiting",12,23,240,38,21,rgb(244,250,255))
+local function row(name,i)
+ local y=107+i*42
+ text(body,name,16,y,135,34,14,dim)
+ return text(body,name,152,y,124,34,14,mint,true)
+end
+local power=row("Engine",0)
+local side=row("Playing as",1)
+local tint=row("Arrow color",2)
+local level=row("Search depth",3)
+text(body,"Right Shift   /   Show or hide panel",16,276,266,22,12,dim)
+local enabled,depth,mode,index=true,3,1,1
+local names={"Auto","White","Black"}
+local colors={{"Mint",mint},{"Sky",rgb(88,193,255)},{"Gold",rgb(255,203,72)},{"Rose",rgb(255,112,148)}}
+local update,cleanup,recolor=Hint.attach(project,depth,function(msg) best.Text=msg end)
+local function refresh()
+ update(nil,depth)
+ local fen=frame:GetAttribute("FEN")
+ local who=mode==2 and "w" or "b"
+ if mode==1 then who=frame:GetAttribute("MyColor") end
+ power.Text=enabled and "On" or "Off"
+ power.TextColor3=enabled and mint or dim
+ side.Text=names[mode]
+ level.Text=depth.." ply"
+ status.TextColor3=dim
+ best.Text=enabled and "Waiting" or "Paused"
+ if not frame:IsA("GuiObject") or not fen or fen=="" then status.Text="Searching for board data" return end
+ local ok,pos=pcall(parse,fen)
+ if not ok then status.Text="Invalid board position" return end
+ if who~="w" and who~="b" then status.Text="Select White or Black" return end
+ status.TextColor3=mint
+ status.Text="Connected   /   "..(pos.side==1 and "White" or "Black").." to move"
+ if not enabled then return end
+ if pos.side~=(who=="w" and 1 or -1) then best.Text="Opponent's turn" return end
+ best.Text="Thinking..."
+ update(fen,depth)
+end
+local function paint()
+ tint.Text=colors[index][1]
+ tint.TextColor3=colors[index][2]
+ recolor(colors[index][2])
+end
+power.Activated:Connect(function() enabled=not enabled refresh() end)
+side.Activated:Connect(function() mode=mode%3+1 refresh() end)
+level.Activated:Connect(function() depth=depth%4+1 refresh() end)
+tint.Activated:Connect(function() index=index%#colors+1 paint() end)
+local function toggle()
+ panel.Visible=not panel.Visible
+ open.Visible=not panel.Visible
+end
+close.Activated:Connect(toggle)
+open.Activated:Connect(toggle)
+local function move(x,y)
+ local size=ui.AbsoluteSize
+ panel.Position=UDim2.fromOffset(math.clamp(x,0,math.max(0,size.X-292)),math.clamp(y,0,math.max(0,size.Y-panel.Size.Y.Offset)))
+end
+local function fit() move(panel.Position.X.Offset,panel.Position.Y.Offset) end
+minimize.Activated:Connect(function()
+ body.Visible=not body.Visible
+ minimize.Text=body.Visible and "-" or "+"
+ panel.Size=UDim2.fromOffset(292,body.Visible and 354 or 46)
+ fit()
+end)
+local drag,origin,start
+header.InputBegan:Connect(function(ev)
+ if ev.UserInputType==Enum.UserInputType.MouseButton1 or ev.UserInputType==Enum.UserInputType.Touch then
+  drag,origin,start=ev,ev.Position,panel.Position
+ end
+end)
+local connections={}
+local function listen(signal,fn) connections[#connections+1]=signal:Connect(fn) end
+listen(input.InputChanged,function(ev)
+ if drag and (ev==drag or (drag.UserInputType==Enum.UserInputType.MouseButton1 and ev.UserInputType==Enum.UserInputType.MouseMovement)) then
+  move(start.X.Offset+ev.Position.X-origin.X,start.Y.Offset+ev.Position.Y-origin.Y)
+ end
+end)
+listen(input.InputEnded,function(ev) if ev==drag then drag=nil end end)
+listen(input.InputBegan,function(ev,processed)
+ if not processed and ev.KeyCode==Enum.KeyCode.RightShift and not input:GetFocusedTextBox() then toggle() end
+end)
+listen(ui:GetPropertyChangedSignal("AbsoluteSize"),fit)
+listen(frame:GetAttributeChangedSignal("FEN"),refresh)
+listen(frame:GetAttributeChangedSignal("MyColor"),refresh)
+script.Destroying:Connect(function()
+ for _,c in ipairs(connections) do c:Disconnect() end
+ cleanup()
+ ui:Destroy()
+end)
+paint()
 refresh()
-
